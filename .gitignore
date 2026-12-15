@@ -1,0 +1,12 @@
+config.json
+.env
+queue/
+state.json
+thinking.json
+history.jsonl
+heartbeat
+daemon.pid
+daemon.lock
+daemon.log
+__pycache__/
+*.pyc
