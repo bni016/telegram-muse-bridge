@@ -1,0 +1,1 @@
+{"allowed_chat_ids":[],"allowed_user_ids":[123456789],"bot_token":"PUT_YOUR_BOT_TOKEN_HERE_OR_USE_TELEGRAM_BOT_TOKEN_ENV","history_char_cap":1000,"history_limit":8,"max_download_mb":20,"max_upload_mb":50,"queue_dir":"./queue","thinking_text":"thinking..."}
