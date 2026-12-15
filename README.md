@@ -1,4 +1,4 @@
-# Muse Telegram Bridge
+# Telegram muse bridge
 
 ## فارسی
 
