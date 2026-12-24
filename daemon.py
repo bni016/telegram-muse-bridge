@@ -33,13 +33,9 @@ DEFAULTS = {
         {"command": "quota", "description": "Quota"},
         {"command": "logs", "description": "Bridge logs"},
         {"command": "cancel", "description": "Cancel queue"},
-        {"command": "rich", "description": "Render text as Rich"},
-        {"command": "vpn", "description": "Fresh VPN configs"},
-        {"command": "proxy", "description": "Fresh Telegram proxies"},
-        {"command": "tor", "description": "Fresh Tor bridges"}],
+        {"command": "rich", "description": "Render text as Rich"}],
     "quota_instruction": "Report the live quota/usage you can verify, as a clean Rich table. Never invent numbers; say plainly what is unavailable. Reply as {\"text\": \"...\", \"rich\": true}.",
     "channel_post_chat_ids": [],
-    "enable_fresh_commands": False,
 }
 KNOWN_CONFIG_KEYS = set(DEFAULTS)
 _TOKEN_RE = re.compile(r"\d+:[\w-]{30,}")
@@ -99,7 +95,7 @@ def validate_config(cfg):
         v = cfg.get(key)
         if not isinstance(v, int) or isinstance(v, bool) or v < lo:
             errs.append(f"{key} must be an integer >= {lo}")
-    for key in ("rich_rtl", "enable_fresh_commands"):
+    for key in ("rich_rtl",):
         if not isinstance(cfg.get(key), bool):
             errs.append(f"{key} must be true or false")
     ir = cfg.get("instant_replies")
@@ -852,14 +848,11 @@ def add_cancelled(rids):
         atomic_write(CANCELLED_PATH, m)
 
 
-_fresh_generation = {}  # chat_id -> int, bumped by /cancel
 
 
 def cancel_all(chat_id, thread=None):
     """Hard stop for a chat (or one thread): tombstone request ids, remove
     requests/replies/claims AND outbound files for the chat."""
-    with lock:
-        _fresh_generation[chat_id] = _fresh_generation.get(chat_id, 0) + 1
     n, ids = 0, []
     def matches(data):
         return (isinstance(data, dict) and data.get("chat_id") == chat_id
@@ -887,276 +880,12 @@ def cancel_all(chat_id, thread=None):
     return n
 
 
-# --- /proxy + /vpn: fresh fetch on every tap, no cache, no loops -----
-# Fresh on every tap: no cache, no background refreshers, so the
-# bridge carries no extra pressure between commands.
-
-_PROXY_SOURCES = (
-    "https://raw.githubusercontent.com/0xRadikal/Free-Telegram-Proxy/main/stable/proxies.json",
-    "https://raw.githubusercontent.com/0xRadikal/Free-Telegram-Proxy/main/fast/proxies.json",
-)
-_CONFIG_FAST_URL = ("https://raw.githubusercontent.com/0xRadikal/"
-                    "Free-v2ray-Configs/main/fast/configs.txt")
-_CONFIG_VERIFIED_URL = ("https://raw.githubusercontent.com/0xRadikal/"
-                        "Free-v2ray-Configs/main/verified/configs.txt")
-_CONFIG_SUB_URL = ("https://raw.githubusercontent.com/0xRadikal/"
-                   "Free-v2ray-Configs/main/verified/configs_base64.txt")
-_CONFIG_SCHEMES = ("vless://", "vmess://", "trojan://", "ss://",
-                   "ssr://", "hysteria2://", "hy2://", "tuic://",
-                   "wireguard://", "wg://")
-_FETCH_TIMEOUT = 15
-_FETCH_MAX_BYTES = 8 * 1024 * 1024
-
-
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None  # -> HTTPError; redirects are never followed (SSRF)
-
-
-def _fetch_fresh(url, accept):
-    """One fresh GET, no caching, NO redirects in either path, https only,
-    response capped at _FETCH_MAX_BYTES. requests if present (the egress
-    proxy intermittently truncates large urllib bodies), urllib otherwise."""
-    if not url.startswith("https://"):
-        raise ValueError("fresh source must be https")
-    headers = {"User-Agent": "muse-telegram-bridge/1.0", "Accept": accept}
-    try:
-        import requests
-    except Exception:
-        requests = None
-    if requests is not None:
-        with requests.get(url, headers=headers, timeout=_FETCH_TIMEOUT,
-                          allow_redirects=False, stream=True) as resp:
-            if resp.status_code != 200:
-                raise ValueError(f"HTTP {resp.status_code}")
-            body = b""
-            for part in resp.iter_content(65536):
-                body += part
-                if len(body) > _FETCH_MAX_BYTES:
-                    raise ValueError("source too large")
-            return body.decode("utf-8", "replace")
-    req = urllib.request.Request(url, headers=headers)
-    opener = urllib.request.build_opener(_NoRedirect)
-    with opener.open(req, timeout=_FETCH_TIMEOUT) as resp:
-        if getattr(resp, "status", 200) != 200:
-            raise ValueError(f"HTTP {resp.status}")
-        body = resp.read(_FETCH_MAX_BYTES + 1)
-    if len(body) > _FETCH_MAX_BYTES:
-        raise ValueError("source too large")
-    return body.decode("utf-8", "replace")
-
-
-def _local_now():
-    return datetime.now(ZoneInfo(CFG.get("timezone") or "UTC")).strftime("%Y-%m-%d %H:%M")
-
-
-def _proxy_clean_rows(rows):
-    clean, seen_ips = [], set()
-    for row in rows if isinstance(rows, list) else []:
-        if not isinstance(row, dict):
-            continue
-        server = str(row.get("server") or "").strip()
-        secret = str(row.get("secret") or "").strip()
-        try:
-            port = int(row.get("port")); rtt = float(row.get("rtt_ms"))
-            uptime = float(row.get("uptime")); checks = int(row.get("checks") or 0)
-        except (TypeError, ValueError):
-            continue
-        ip = str(row.get("ip") or server).strip()
-        if not re.fullmatch(r"[A-Za-z0-9.-]+", server):
-            continue
-        if not re.fullmatch(r"[0-9a-fA-F]+", secret):
-            continue
-        if not (1 <= port <= 65535 and 0 < rtt < 10000
-                and 0 <= uptime <= 1 and checks >= 0):
-            continue
-        if ip in seen_ips:
-            continue
-        seen_ips.add(ip)
-        clean.append({"server": server, "port": port, "secret": secret,
-                      "ip": ip, "country": str(row.get("country") or "??")[:2],
-                      "asn": row.get("asn"), "rtt_ms": rtt,
-                      "uptime": uptime, "checks": checks})
-    return clean
-
-
-def _proxy_pick(rows, key, limit=8, exclude=None):
-    picked, asn_counts = [], {}
-    for row in sorted(rows, key=key):
-        ident = (row["server"], row["port"], row["secret"])
-        if exclude and ident in exclude:
-            continue
-        asn = row.get("asn")
-        if asn is not None and asn_counts.get(asn, 0) >= 2:
-            continue
-        picked.append(row)
-        if asn is not None:
-            asn_counts[asn] = asn_counts.get(asn, 0) + 1
-        if len(picked) >= limit:
-            break
-    return picked
-
-
-def proxy_text():
-    """Fresh MTProto list; raises if sources give too little."""
-    merged, errors = {}, 0
-    for url in _PROXY_SOURCES:
-        try:
-            rows = json.loads(_fetch_fresh(url, "application/json"))
-            for row in _proxy_clean_rows(rows):
-                ident = (row["server"], row["port"], row["secret"])
-                old = merged.get(ident)
-                if old is None or (row["uptime"], row["checks"], -row["rtt_ms"]) > \
-                        (old["uptime"], old["checks"], -old["rtt_ms"]):
-                    merged[ident] = row
-        except Exception as exc:
-            errors += 1
-            log(f"/proxy source failed: {str(exc)[:120]}")
-    rows = list(merged.values())
-    if len(rows) < 8:
-        raise ValueError("proxy sources returned too few rows")
-    fastest = _proxy_pick(rows, key=lambda r: (r["rtt_ms"], -r["uptime"], -r["checks"]))
-    fastest_ids = {(r["server"], r["port"], r["secret"]) for r in fastest}
-    stable = _proxy_pick(rows, key=lambda r: (-r["uptime"], -r["checks"], r["rtt_ms"]),
-                         exclude=fastest_ids)
-    lines = ["# 🔌 پروکسی‌های تلگرام", "",
-             f"> تازه گرفته شد: {_local_now()}"]
-    if errors:
-        lines += ["", "> ⚠️ یکی از منبع‌ها جواب نداد؛ لیست از منبع سالم ساخته شد."]
-    for title, picked in (("⚡ سریع‌ترین‌ها", fastest),
-                          ("🛡️ پایدارترین‌ها", stable)):
-        lines += ["", f"## {title}", "",
-                  "| # | کشور | پینگ | پایداری | اتصال |",
-                  "|---|---|---|---|---|"]
-        for i, row in enumerate(picked, 1):
-            country = str(row["country"]).replace("\\", "").replace("|", "/")
-            url = (f"https://t.me/proxy?server={row['server']}"
-                   f"&port={row['port']}&secret={row['secret']}")
-            lines.append(f"| {i} | {country} | {row['rtt_ms']:.0f} ms | "
-                         f"{row['uptime'] * 100:.1f}% | [اتصال]({url}) |")
-    lines += ["", "> روی «اتصال» بزن و اتصال پروکسی را در تلگرام تأیید کن. "
-              "اگر یکی وصل نشد، بعدی را امتحان کن."]
-    return "\n".join(lines)
-
-
-_BAD_LINE_CHARS = set("`<>[]()|\"';\\")
-
-
-def _clean_configs(text):
-    """Strict VPN config lines: known scheme, no whitespace, no backtick or
-    markdown/HTML metacharacters -- a line can never break out of its code
-    fence or inject Rich markup."""
-    configs, seen = [], set()
-    for raw in str(text).splitlines():
-        line = raw.strip()
-        if not line.lower().startswith(_CONFIG_SCHEMES):
-            continue
-        line = line.split("#", 1)[0].strip()  # drop #remark fragment
-        if len(line) > 512 or any(c.isspace() for c in line) \
-                or any(c in _BAD_LINE_CHARS for c in line) or line in seen:
-            continue
-        if "@" not in line and "://" not in line[3:]:
-            continue
-        seen.add(line); configs.append(line)
-    return configs
-
-
-_TOR_TOKEN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.:/+=@%_~-]*$")
-
-
-def _clean_tor_rows(text):
-    """Strict Tor bridge lines: space-separated tokens of a safe alphabet
-    only (transport, address/url, fingerprint, key=value). Backticks,
-    markdown/HTML metacharacters and quotes reject the whole line."""
-    rows = []
-    for raw in str(text).splitlines():
-        line = " ".join(raw.split())
-        if not line or len(line) > 512:
-            continue
-        if any(c in _BAD_LINE_CHARS for c in line):
-            continue
-        tokens = line.split(" ")
-        if not (1 <= len(tokens) <= 6) or not all(_TOR_TOKEN.match(t) for t in tokens):
-            continue
-        if not any(":" in t for t in tokens):  # must carry an address/url
-            continue
-        rows.append(line)
-    return rows
-
-
-def vpn_text():
-    """Fresh V2Ray configs; raises if sources give too little."""
-    sections, errors = {}, 0
-    for key, url in (("fastest", _CONFIG_FAST_URL),
-                     ("verified", _CONFIG_VERIFIED_URL)):
-        try:
-            sections[key] = _clean_configs(_fetch_fresh(url, "text/plain"))
-        except Exception as exc:
-            errors += 1; sections[key] = []
-            log(f"/vpn source failed: {str(exc)[:120]}")
-    fastest = sections["fastest"][:8]
-    verified = [c for c in sections["verified"] if c not in set(fastest)][:8]
-    if len(fastest) + len(verified) < 4:
-        raise ValueError("config sources returned too few rows")
-    lines = ["# 🔐 کانفیگ‌های رایگان VPN", "",
-             f"> تازه گرفته شد: {_local_now()}"]
-    if errors:
-        lines += ["", "> ⚠️ یکی از منبع‌ها جواب نداد؛ لیست از منبع سالم ساخته شد."]
-    for title, picked in (("⚡ سریع‌ترین‌های تست‌شده", fastest),
-                          ("✅ تأییدشده‌ها", verified)):
-        if picked:
-            lines += ["", f"## {title}"]
-            for config in picked:
-                lines += ["", "```", config, "```"]
-    lines += ["", f"[لینک سابسکریپشن همه کانفیگ‌های تأییدشده]({_CONFIG_SUB_URL})",
-              "", "> هر کانفیگ را جدا کپی کن و توی برنامه‌ات وارد کن. "
-              "اگر یکی وصل نشد، بعدی را امتحان کن.",
-              "> ⚠️ این‌ها کانفیگ عمومی رایگان‌اند؛ برای کار حساس استفاده نکن."]
-    return "\n".join(lines)
-
-
-_TOR_SOURCES = (
-    ("obfs4", "https://raw.githubusercontent.com/ConnectX-S/BridgeAtlas/main/bridges/obfs4_tested.txt"),
-    ("WebTunnel", "https://raw.githubusercontent.com/ConnectX-S/BridgeAtlas/main/bridges/webtunnel_tested.txt"),
-    ("Vanilla", "https://raw.githubusercontent.com/ConnectX-S/BridgeAtlas/main/bridges/vanilla_tested.txt"),
-)
-
-def tor_text():
-    """Fresh tested Tor bridges from BridgeAtlas, no cache."""
-    import random
-    lines = ["# 🧅 بریج‌های تور", "", f"> تازه گرفته شد: {_local_now()}"]
-    total = 0
-    for title, url in _TOR_SOURCES:
-        try:
-            rows = _clean_tor_rows(_fetch_fresh(url, "text/plain"))
-        except Exception as exc:
-            log(f"/tor source failed {title}: {str(exc)[:120]}")
-            rows = []
-        if not rows:
-            continue
-        random.shuffle(rows)
-        picked = rows[:8]
-        total += len(picked)
-        lines += ["", f"## {title}"]
-        for row in picked:
-            lines += ["", "```", row, "```"]
-    if total < 4:
-        raise ValueError("tor sources returned too few rows")
-    lines += ["", "[سایت BridgeAtlas](https://connectx-s.github.io/BridgeAtlas/)",
-              "", "[نسخه AMP برای نت ملی](https://connectx--s-github-io.cdn.ampproject.org/c/s/ConnectX-S.github.io/BridgeAtlas/amp/)",
-              "", "[ریپوی گیت‌هاب](https://github.com/ConnectX-S/BridgeAtlas/)",
-              "", "> هر بریج را جدا کپی کن و توی Tor Browser وارد کن. اگر یکی وصل نشد، بعدی را امتحان کن."]
-    return "\n".join(lines)
-
-
 # language: "fa" (default, original behaviour) or "en" for hardcoded replies
 _STRINGS = {
     "fa": {
         "start": "سلام 👋 بریج وصله، پیام بده.",
         "cancelled": "کنسل شد ✅ ({n} درخواست)", "queue_empty": "صف خالیه ✅",
         "status": "بریج سالمه ✅ صف: {q}",
-        "fresh_fail": "منبع {cmd} الان جواب نداد؛ لیست قدیمی هم نگه نمی‌دارم. کمی بعد دوباره {cmd} بزن.",
-        "fresh_wait": "همین الان {cmd} گرفته شد؛ چند ثانیه صبر کن و دوباره بزن.",
         "no_logs": "# 📜 لاگ بریج\n\n> لاگی پیدا نشد.", "logs_title": "# 📜 لاگ بریج",
         "rich_hint": "متن را بعد از /rich بفرست، یا روی یک پیام ریپلای کن و /rich بزن.",
     },
@@ -1164,8 +893,6 @@ _STRINGS = {
         "start": "Hi 👋 Bridge is connected, send a message.",
         "cancelled": "Cancelled ✅ ({n} requests)", "queue_empty": "Queue is empty ✅",
         "status": "Bridge healthy ✅ queue: {q}",
-        "fresh_fail": "The {cmd} source did not answer; no stale list is kept. Try {cmd} again shortly.",
-        "fresh_wait": "{cmd} was just fetched; wait a few seconds and try again.",
         "no_logs": "# 📜 Bridge logs\n\n> No log found.", "logs_title": "# 📜 Bridge logs",
         "rich_hint": "Send text after /rich, or reply to a message with /rich.",
     },
@@ -1177,65 +904,11 @@ def _t(key, **kw):
     return _STRINGS[lang][key].format(**kw)
 
 
-_fresh_lock = threading.Lock()
-_fresh_last = {}       # cmd -> monotonic time of last fetch start
-_fresh_inflight = set()
-_fresh_sem = threading.BoundedSemaphore(2)
-_FRESH_COOLDOWN = 30
-
-
-def _fresh_gate(cmd):
-    """30s per-command cooldown + single-flight. True if this tap may fetch."""
-    with _fresh_lock:
-        now = time.monotonic()
-        if cmd in _fresh_inflight or now - _fresh_last.get(cmd, 0) < _FRESH_COOLDOWN:
-            return False
-        _fresh_inflight.add(cmd)
-        _fresh_last[cmd] = now
-        return True
-
-
-def _send_fresh_command(cmd, chat_id, thread, message_id, generation=0):
-    """Short-lived thread: fetch fresh, reply Rich, then die. No cache.
-    Bounded by semaphore; suppressed if /cancel ran meanwhile."""
-    if not _fresh_sem.acquire(blocking=False):
-        with _fresh_lock:
-            _fresh_inflight.discard(cmd)
-        return
-    try:
-        try:
-            payload = {"chat_id": chat_id, "action": "typing"}
-            if thread: payload["message_thread_id"] = thread
-            api("sendChatAction", payload, timeout=10)
-        except Exception:
-            pass
-        try:
-            text = proxy_text() if cmd == "/proxy" else tor_text() if cmd == "/tor" else vpn_text()
-            rich = True
-        except Exception as exc:
-            log(f"{cmd} fresh fetch failed: {scrub(str(exc))[:160]}")
-            text = _t("fresh_fail", cmd=cmd)
-            rich = False
-        with lock:
-            cancelled = _fresh_generation.get(chat_id, 0) != generation
-        if cancelled:
-            log(f"{cmd} reply suppressed by /cancel chat={chat_id}")
-            return
-        send_text(chat_id, text, thread, message_id, rich=rich)
-        log(f"answered {cmd} chat={chat_id}")
-    finally:
-        with _fresh_lock:
-            _fresh_inflight.discard(cmd)
-        _fresh_sem.release()
-
-
 BOT_COMMANDS = CFG["bot_commands"] if isinstance(CFG.get("bot_commands"), list) else []
 
 
 def register_commands():
-    commands = [c for c in BOT_COMMANDS
-                if CFG.get("enable_fresh_commands")
-                or c.get("command") not in ("vpn", "proxy", "tor")]
+    commands = list(BOT_COMMANDS)
     results = []
     for scope in (None, {"type": "all_private_chats"}):
         payload = {"commands": commands}
@@ -1357,17 +1030,11 @@ def handle_message(msg):
                      "/status bridge status", "/quota quota", "/logs bridge logs",
                      "/cancel cancel the queue",
                      "/rich reformat text as Rich (text after it, or reply)"]
-            if CFG.get("enable_fresh_commands"):
-                lines += ["/vpn fresh VPN configs", "/proxy fresh Telegram proxies",
-                          "/tor fresh Tor bridges (fetched fresh every tap)"]
         else:
             lines = ["سلام 👋", "پیام، عکس، ویس، موزیک، ویدیو و فایل بفرست.",
                      "/status وضعیت بریج", "/quota سهمیه", "/logs لاگ بریج",
                      "/cancel کنسل صف",
                      "/rich متن را بر اساس محتوایش Rich می‌کند (متن بعدش یا ریپلای)"]
-            if CFG.get("enable_fresh_commands"):
-                lines += ["/vpn کانفیگ تازه VPN", "/proxy پروکسی تازه تلگرام",
-                          "/tor بریج تازه تور (هر سه هر بار تازه گرفته می‌شوند)"]
         send_text(chat_id, chr(10).join(lines), thread)
         return
     if cmd == "/status":
@@ -1404,21 +1071,6 @@ def handle_message(msg):
                        text_override=req_text, kind="rich_format",
                        extra_fields={"rich_format": True,
                                      "source_truncated": truncated})
-        return
-    if cmd in ("/vpn", "/proxy", "/tor") and CFG.get("enable_fresh_commands"):
-        # Fresh fetch per tap in a short-lived thread; polling stays free
-        # and /cancel remains instant. No cache, no background loop.
-        # 30s cooldown + single-flight per command (see _fresh_gate).
-        if not _fresh_gate(cmd):
-            send_text(chat_id, _t("fresh_wait", cmd=cmd), thread,
-                      msg.get("message_id"))
-            return
-        with lock:
-            generation = _fresh_generation.get(chat_id, 0)
-        threading.Thread(target=_send_fresh_command,
-                         args=(cmd, chat_id, thread, msg.get("message_id"),
-                               generation),
-                         daemon=True).start()
         return
     rid = str(uuid.uuid4())
     if has_media:
@@ -1960,7 +1612,7 @@ def main():
         last = result[-1] if result else {}
         offset = (last.get("update_id", 0) + 1) if last else 0
         atomic_write(STATE, {"offset": offset})
-        log(f"fresh state, backlog skipped offset={offset}")
+        log(f"new state, backlog skipped offset={offset}")
     else:
         offset = state["offset"]  # offset=0 is a valid stored offset
     threading.Thread(target=reply_loop, daemon=True).start()

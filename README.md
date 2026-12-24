@@ -67,7 +67,6 @@ flowchart LR
 | 💭 نشانگر فکر کردن | یک `thinking...` مشترک برای هر چت/تاپیک؛ بعد از تحویل حذف می‌شود |
 | 🧵 تاپیک فروم | پاسخ‌ها در همان `message_thread_id` می‌مانند؛ `/cancel` در تاپیک فقط همان تاپیک را کنسل می‌کند |
 | 📣 پست کانال (اختیاری) | با `channel_post_chat_ids` فعال می‌شود (پیش‌فرض خاموش)؛ پاسخ متنی سرکوب و فقط action اجرا می‌شود |
-| 🔌 کامند تازه (اختیاری) | `/proxy` ‏`/vpn` ‏`/tor` پیش‌فرض **خاموش** است؛ با `enable_fresh_commands: true` هر بار تازه و بدون کش از منبع شخص ثالث گرفته می‌شود (بخش امنیت را بخوان) |
 | 📜 لاگ | `/logs` دم لاگ محدود را با redaction بهترین‌تلاش (best-effort) می‌فرستد؛ تضمینی برای حذف همه رازها نیست |
 | 🔒 Allowlist دوطرفه | فقط شناسه‌های کاربری پیکربندی‌شده سرویس می‌گیرند (از جمله inline query) و خروجی هم فقط به چت‌های مجاز می‌رود |
 | 🖼️ مدیا دوطرفه | همه نوع ورودی/خروجی: متن، عکس، ویدیو، ویس، صدا، سند، انیمیشن، استیکر، video_note، لوکیشن، venue، کانتکت، poll، dice، ری‌اکشن، edit/delete/copy/forward/pin (دانلود 20 MB، آپلود 50 MB)؛ پیوست خروجی فقط از داخل `outbox/` |
@@ -97,7 +96,6 @@ chmod 600 config.json
    - `allowed_user_ids`: شناسه خودت به‌صورت **عدد JSON**، مثل `[111222333]` — رشته (`"111222333"`) قبول نیست و مقدار نمونه `123456789` را حتماً عوض کن.
    - توکن: روش ترجیحی این است که توکن اصلاً در فایل نباشد؛ آن را در secure vault / secret store رانتایمت نگه دار و به‌صورت متغیر محیطی `TELEGRAM_BOT_TOKEN` به هوک و دیمن تزریق کن. اگر در `config.json` گذاشتی، placeholder نمونه را کامل جایگزین کن و فایل را `chmod 600` نگه دار (متن ساده روی دیسک است).
    - `attachment_root`: پیش‌فرض `./outbox` است؛ فایل‌هایی که قرار است فرستاده شوند را اول داخل `outbox/` کپی کن.
-   - `enable_fresh_commands`: پیش‌فرض `false` بماند مگر اینکه واقعاً `/proxy` ‏`/vpn` ‏`/tor` را بخواهی (بخش امنیت).
    - اعتبارسنجی در شروع سخت‌گیر است: JSON خراب، توکن placeholder/گمشده، یا allowlist خالی/غیرعددی یعنی دیمن و هوک با پیام خطای واضح روی stderr و کد خروج 2 می‌ایستند و چیزی claim نمی‌شود. اگر بات ساکت است، اول `daemon.log` و خروجی هوک را بخوان.
 4. یک بار دیمن را دستی تست کن (پایتون 3.10+، بدون وابستگی). به بات پیام بده و ببین درخواست در `queue/requests/` ساخته می‌شود؛ بعد با Ctrl+C ببندش — از اینجا به بعد هوک خودش دیمن را بلند می‌کند و نباید دو دیمن هم‌زمان اجرا شوند:
 
@@ -137,7 +135,6 @@ python3 daemon.py
 | `bot_token` | — | توکن بات؛ ترجیحاً خالی بماند و از `TELEGRAM_BOT_TOKEN` بیاید |
 | `queue_dir` | `./queue` | مسیر پوشه صف؛ هوک هم همین را از کانفیگ می‌خواند |
 | `attachment_root` | `./outbox` | تنها ریشه مجاز فایل‌های پیوست خروجی؛ کانفیگ/لاگ/تاریخچه/state/صف همیشه ممنوع‌اند |
-| `enable_fresh_commands` | `false` | فعال‌سازی `/proxy` ‏`/vpn` ‏`/tor` (opt-in؛ بخش امنیت) |
 | `instant_replies` | `{}` | پاسخ‌های فوری دیمن؛ بر پاسخ‌های داخلی مثل `/start` اولویت دارند |
 | `history_limit` | `4` | تعداد پیام‌های تاریخچه برای ورکر |
 | `history_char_cap` | `600` | سقف کاراکتر هر پیام تاریخچه |
@@ -145,10 +142,8 @@ python3 daemon.py
 | `max_upload_mb` | `50` | سقف آپلود فایل |
 | `thinking_text` | `thinking...` | متن نشانگر فکر کردن |
 | `system_prompt` | — | پرامپت سیستم ورکر |
-| `bot_commands` | کامندهای فعال | منوی کامندها؛ ثبت، کل منو را جایگزین می‌کند و کامندهای تازه فقط وقتی فعال‌اند در منو می‌آیند |
 | `channel_post_chat_ids` | `[]` | کانال‌های مانیتور پست (خاموش) |
 | `quota_instruction` | — | دستور ورکر برای `/quota` |
-| `timezone` / `rich_rtl` | `UTC` / `false` | منطقه زمانی کامندهای تازه / جهت Rich |
 
 ### کامندها
 
@@ -161,7 +156,6 @@ python3 daemon.py
 | `/quota` | سهمیه از طریق یک درخواست ورکر |
 | `/logs` | لاگ محدود با redaction بهترین‌تلاش |
 | `/rich` | قالب‌بندی Rich بر اساس خود متن (بعدش متن یا ریپلای) |
-| `/proxy` ‏`/vpn` ‏`/tor` | فقط با `enable_fresh_commands: true`؛ لیست تازه، بدون کش، داخل دیمن |
 
 ### قالب پاسخ
 
@@ -194,8 +188,6 @@ python3 daemon.py
 - 🔑 **توکن:** ترجیحاً فقط در secure vault / متغیر محیطی `TELEGRAM_BOT_TOKEN`؛ در `config.json` یعنی متن ساده روی دیسک (پس `chmod 600` و هرگز کامیت نکن). هرگز رمز عبور، توکن یا کلید API را از طریق خود بات نفرست.
 - 🗂️ **صف متن ساده است:** درخواست‌ها، پاسخ‌ها، مدیا و تاریخچه به‌صورت plaintext روی دیسک‌اند (شامل لوکیشن و کانتکت). دسترسی پوشه را محدود کن، بکاپ/دیسک را رمزنگاری کن و مدیا/تاریخچه قدیمی را دوره‌ای پاک کن. اگر `queue_dir` سفارشی داخل ریپو گذاشتی، خودت به `.gitignore` اضافه‌اش کن.
 - 📜 **`/logs` بهترین‌تلاش است:** redaction الگوهای شناخته‌شده (توکن بات، `key=value`، رشته‌های بلند) را می‌گیرد، اما راز کوتاه یا ناشناخته ممکن است رد شود. راز را اصلاً وارد لاگ نکن و `/logs` را در گروه نزن.
-- 🔌 **کامندهای تازه opt-in هستند:** با `enable_fresh_commands: true` هر ضربه `/proxy` ‏`/vpn` ‏`/tor` محتوای شخص ثالث را تازه از شبکه می‌گیرد؛ روی Muse این می‌تواند هر بار کارت تأیید شبکه/بررسی egress بیاورد، و توزیع کانفیگ VPN/پروکسی/Tor مسئولیت سیاستی و قانونی خودش را دارد. محتوا اعتبارسنجی و برای هر کامند cooldown/rate-limit اعمال می‌شود، اما اگر لازمش نداری خاموش نگهش دار.
-- 🚦 **Rate limit:** هم‌زمانی ورکرها با `MAX_WORKERS` محدود است و کامندهای تازه cooldown دارند؛ با این حال flood تلگرام (429) و اسپم به چت‌های مجاز از سمت ورکر ممکن است — allowlist را فقط برای خودت نگه دار.
 - ⚠️ **یک پولر برای هر توکن:** اجرای همان توکن در دو جا (دو checkout، Muse + لپ‌تاپ) یعنی 409 Conflict تلگرام، جنگ آفست و پیام گمشده/تکراری. برای هر نصب یک بات جدا بساز.
 - 🧩 **پروسه پس‌زمینه:** این بریج عمداً یک دیمن ماندگار + هوک 5 ثانیه‌ای + کرون keepalive اجرا می‌کند و دیمن کهنه را kill می‌کند؛ قبل از نصب روی رانتایمی که پروسه پس‌زمینه را بررسی می‌کند، این را بدان.
 
@@ -247,7 +239,6 @@ flowchart LR
 | 💭 Thinking indicator | One shared `thinking...` per chat/thread, deleted after delivery |
 | 🧵 Forum topics | Replies stay in the same `message_thread_id`; `/cancel` in a topic cancels only that topic |
 | 📣 Channel posts (optional) | Enable via `channel_post_chat_ids` (off by default); text replies suppressed, actions still run |
-| 🔌 Fresh commands (optional) | `/proxy` `/vpn` `/tor` are **off by default**; with `enable_fresh_commands: true` each tap fetches fresh third-party lists, no cache (read Security first) |
 | 📜 Logs | `/logs` sends a bounded log tail with best-effort redaction; it does not guarantee every secret is removed |
 | 🔒 Two-way allowlist | Only configured user ids are served (inline queries included), and output only goes to allowlisted chats |
 | 🖼️ Media both ways | All input/output types: text, photo, video, voice, audio, document, animation, sticker, video_note, location, venue, contact, poll, dice, reaction, edit/delete/copy/forward/pin (20 MB download, 50 MB upload); outbound attachments only from inside `outbox/` |
@@ -273,7 +264,6 @@ chmod 600 config.json
    - `allowed_user_ids`: your id as a **JSON number**, e.g. `[111222333]` — a string (`"111222333"`) is rejected, and the example value `123456789` must be replaced.
    - Token: preferably keep it out of the file entirely — store it in your runtime's secure vault / secret store and inject it as the `TELEGRAM_BOT_TOKEN` environment variable for the hook and daemon. If you do put it in `config.json`, fully replace the example placeholder and keep the file `chmod 600` (it is plaintext on disk).
    - `attachment_root`: defaults to `./outbox`; copy files you want sent into `outbox/` first.
-   - `enable_fresh_commands`: leave it `false` unless you actually want `/proxy` `/vpn` `/tor` (see Security).
    - Startup validation is strict: malformed JSON, a placeholder/missing token, or an empty/non-integer allowlist makes both the daemon and the hook stop with a clear stderr message and exit code 2, claiming nothing. If the bot is silent, read `daemon.log` and the hook output first.
 4. Test the daemon once in the foreground (Python 3.10+, no dependencies). Message the bot and check a request appears in `queue/requests/`, then stop it with Ctrl+C — from here on the hook starts the daemon itself, and two daemons must never run at once:
 
@@ -309,7 +299,6 @@ See `hooks/keepalive.cron.example` for a sample cron entry (explicit `PATH`, log
 | `bot_token` | — | Bot token; preferably left empty and supplied via `TELEGRAM_BOT_TOKEN` |
 | `queue_dir` | `./queue` | Queue folder path; the hook reads the same value from config |
 | `attachment_root` | `./outbox` | Only allowed root for outbound attachment files; config/logs/history/state/queue are always denied |
-| `enable_fresh_commands` | `false` | Enables `/proxy` `/vpn` `/tor` (opt-in; see Security) |
 | `instant_replies` | `{}` | Daemon instant replies; they override built-in replies such as `/start` |
 | `history_limit` | `4` | History messages passed to the worker |
 | `history_char_cap` | `600` | Per-message history character cap |
@@ -317,7 +306,7 @@ See `hooks/keepalive.cron.example` for a sample cron entry (explicit `PATH`, log
 | `max_upload_mb` | `50` | Upload size cap |
 | `thinking_text` | `thinking...` | Thinking indicator text |
 | `system_prompt` | — | Worker system prompt |
-| `bot_commands` | enabled commands | Command menu list; registration overwrites the whole menu, and fresh commands appear only when enabled |
+| `bot_commands` | enabled commands | Command menu list; registration overwrites the whole menu |
 | `channel_post_chat_ids` | `[]` | Channel-post monitor channels (off) |
 | `quota_instruction` | — | Worker instruction for `/quota` |
 | `timezone` / `rich_rtl` | `UTC` / `false` | Fresh-command timezone / Rich direction |
@@ -333,7 +322,6 @@ See `hooks/keepalive.cron.example` for a sample cron entry (explicit `PATH`, log
 | `/quota` | Quota via one worker request |
 | `/logs` | Bounded log tail, best-effort redaction |
 | `/rich` | Rich-format from the content itself (text after it, or reply) |
-| `/proxy` `/vpn` `/tor` | Only with `enable_fresh_commands: true`; fresh lists, no cache, daemon-side |
 
 ### Reply format
 
@@ -362,8 +350,7 @@ Honestly: `sendRichMessage` with `rich_message.markdown` and `<tg-button>` marku
 - 🔑 **Token:** preferably only in a secure vault / the `TELEGRAM_BOT_TOKEN` environment variable; in `config.json` it is plaintext on disk (so `chmod 600`, never commit it). Never send passwords, tokens or API keys through the bot itself.
 - 🗂️ **The queue is plaintext:** requests, replies, media and history sit unencrypted on disk (locations and contacts included). Restrict folder permissions, encrypt backups/disk, and prune old media/history. If you set a custom `queue_dir` inside the repo, add it to `.gitignore` yourself.
 - 📜 **`/logs` is best-effort:** redaction catches known shapes (bot tokens, `key=value`, long blobs), but a short or unknown secret can slip through. Keep secrets out of logs entirely and don't run `/logs` in a group.
-- 🔌 **Fresh commands are opt-in:** with `enable_fresh_commands: true`, every `/proxy` `/vpn` `/tor` tap fetches third-party content fresh over the network; on Muse that can trigger a network approval card / egress review on every tap, and distributing VPN/proxy/Tor material carries its own policy and legal responsibility. Content is validated and per-command cooldown/rate limits apply, but leave it off unless you need it.
-- 🚦 **Rate limits:** worker concurrency is capped by `MAX_WORKERS` and fresh commands have a cooldown; Telegram flood limits (429) and spam into allowlisted chats from the worker are still possible — keep the allowlist to yourself.
+- 🚦 **Rate limits:** worker concurrency is capped by `MAX_WORKERS`; Telegram flood limits (429) and spam into allowlisted chats from the worker are still possible — keep the allowlist to yourself.
 - ⚠️ **One poller per token:** running the same token in two places (two checkouts, Muse + laptop) means Telegram 409 Conflict, offset fighting, and lost/duplicated replies. Create a separate bot per install.
 - 🧩 **Background process:** this bridge deliberately runs a persistent daemon + 5-second hook + keepalive cron, and kills a stale daemon; know that before installing it on a runtime that reviews background processes.
 

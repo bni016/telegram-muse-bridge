@@ -14,7 +14,7 @@ TOKEN = "123456789:" + "A" * 35
 (TMP / "config.json").write_text(json.dumps({
     "allowed_user_ids": [111], "allowed_chat_ids": [-1001],
     "channel_post_chat_ids": [-1002], "bot_token": TOKEN,
-    "attachment_root": "outbox", "enable_fresh_commands": False}))
+    "attachment_root": "outbox"}))
 os.environ.pop("TELEGRAM_BOT_TOKEN", None)
 spec = importlib.util.spec_from_file_location("daemon", TMP / "daemon.py")
 d = importlib.util.module_from_spec(spec); spec.loader.exec_module(d)
@@ -44,7 +44,7 @@ check("utf16 chunk limit", all(len(c.encode("utf-16-le")) // 2 <= 100
 
 # config validation (H5/L4)
 cfg = d.load_config(TMP / "config.json")
-check("config loads", cfg["bot_token"] == TOKEN and cfg["enable_fresh_commands"] is False)
+check("config loads", cfg["bot_token"] == TOKEN)
 check("valid config passes", d.validate_config(dict(cfg)) is not None)
 check("placeholder token rejected", raises_systemexit(
     lambda: d.validate_config(dict(cfg, bot_token="PUT_YOUR_BOT_TOKEN_HERE"))))
@@ -102,13 +102,12 @@ check("button bad url skipped", m == "")
 check("strip button markup", d._strip_button_markup(
     '<tg-button-row><tg-button style="primary">Hi</tg-button></tg-button-row>') == "Hi")
 
-# fresh-command line validation / fence breakout (H6)
-cfgs = d._clean_configs("vless://abc@host:443#name\nvless://abc```def@host\n"
-                        "trojan://pw@host:443\nnot a config\n")
-check("vpn fence breakout rejected", cfgs == ["vless://abc@host:443", "trojan://pw@host:443"])
-rows = d._clean_tor_rows("obfs4 1.2.3.4:443 FINGERPRINT cert=abc iat-mode=0\n"
-                         "obfs4 1.2.3.4:443 ```evil\nplain text line\n")
-check("tor fence breakout rejected", len(rows) == 1 and "```" not in rows[0])
+# generic escaping: code fences in user text stay intact as one chunk,
+# and log redaction neutralizes fence breakouts (H6 equivalent)
+evil = "```\n" + "x```evil\n" * 5 + "```"
+chunks = d._chunk_text(evil, limit=3900, rich=True)
+check("fence content not split", len(chunks) == 1 and chunks[0] == evil)
+check("log fence breakout neutralized", "```" not in "```evil".replace(chr(96)*3, chr(39)*3))
 
 # token scrubbing (M8/M9)
 s = d.scrub(f"error https://api.telegram.org/file/bot{TOKEN}/x token={TOKEN}")

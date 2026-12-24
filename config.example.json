@@ -46,21 +46,8 @@
     {
       "command": "rich",
       "description": "Render text as Rich"
-    },
-    {
-      "command": "vpn",
-      "description": "Fresh VPN configs"
-    },
-    {
-      "command": "proxy",
-      "description": "Fresh Telegram proxies"
-    },
-    {
-      "command": "tor",
-      "description": "Fresh Tor bridges"
     }
   ],
   "quota_instruction": "Report the live quota/usage you can verify, as a clean Rich table. Never invent numbers.",
-  "channel_post_chat_ids": [],
-  "enable_fresh_commands": false
+  "channel_post_chat_ids": []
 }
