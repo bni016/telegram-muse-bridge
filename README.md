@@ -66,8 +66,6 @@ flowchart LR
 | 🛑 توقف فوری | `/cancel` درخواست‌های در صف را حذف می‌کند و شناسه‌های کنسل‌شده در tombstone ذخیره می‌شوند تا پاسخ دیررس ورکر در حال کار هم سرکوب شود |
 | 💭 نشانگر فکر کردن | یک `thinking...` مشترک برای هر چت/تاپیک؛ بعد از تحویل حذف می‌شود |
 | 🧵 تاپیک فروم | پاسخ‌ها در همان `message_thread_id` می‌مانند؛ `/cancel` در تاپیک فقط همان تاپیک را کنسل می‌کند |
-| 📣 پست کانال (اختیاری) | با `channel_post_chat_ids` فعال می‌شود (پیش‌فرض خاموش)؛ پاسخ متنی سرکوب و فقط action اجرا می‌شود |
-| 📜 لاگ | `/logs` دم لاگ محدود را با redaction بهترین‌تلاش (best-effort) می‌فرستد؛ تضمینی برای حذف همه رازها نیست |
 | 🔒 Allowlist دوطرفه | فقط شناسه‌های کاربری پیکربندی‌شده سرویس می‌گیرند (از جمله inline query) و خروجی هم فقط به چت‌های مجاز می‌رود |
 | 🖼️ مدیا دوطرفه | همه نوع ورودی/خروجی: متن، عکس، ویدیو، ویس، صدا، سند، انیمیشن، استیکر، video_note، لوکیشن، venue، کانتکت، poll، dice، ری‌اکشن، edit/delete/copy/forward/pin (دانلود 20 MB، آپلود 50 MB)؛ پیوست خروجی فقط از داخل `outbox/` |
 | ✨ پیام ریچ | تشخیص خودکار Rich و chunk‌بندی؛ متد ریچ استاندارد Bot API نیست و روی بات معمولی ممکن است به متن ساده degrade شود (بخش ریچ را بخوان) |
@@ -131,30 +129,25 @@ python3 daemon.py
 | کلید | پیش‌فرض | توضیح |
 |---|---|---|
 | `allowed_user_ids` | — (اجباری) | شناسه‌های کاربری مجاز تلگرام؛ عدد صحیح JSON، غیرخالی |
-| `allowed_chat_ids` | `[]` | چت‌های گروهی/کانالی مجاز؛ خالی یعنی فقط چت خصوصی کاربران مجاز (نه هر گروهی) |
+| `allowed_chat_ids` | `[]` | چت‌های گروهی مجاز؛ خالی یعنی فقط چت خصوصی کاربران مجاز (نه هر گروهی) |
 | `bot_token` | — | توکن بات؛ ترجیحاً خالی بماند و از `TELEGRAM_BOT_TOKEN` بیاید |
 | `queue_dir` | `./queue` | مسیر پوشه صف؛ هوک هم همین را از کانفیگ می‌خواند |
 | `attachment_root` | `./outbox` | تنها ریشه مجاز فایل‌های پیوست خروجی؛ کانفیگ/لاگ/تاریخچه/state/صف همیشه ممنوع‌اند |
-| `instant_replies` | `{}` | پاسخ‌های فوری دیمن؛ بر پاسخ‌های داخلی مثل `/start` اولویت دارند |
 | `history_limit` | `4` | تعداد پیام‌های تاریخچه برای ورکر |
 | `history_char_cap` | `600` | سقف کاراکتر هر پیام تاریخچه |
 | `max_download_mb` | `20` | سقف دانلود فایل |
 | `max_upload_mb` | `50` | سقف آپلود فایل |
 | `thinking_text` | `thinking...` | متن نشانگر فکر کردن |
-| `system_prompt` | — | پرامپت سیستم ورکر |
-| `channel_post_chat_ids` | `[]` | کانال‌های مانیتور پست (خاموش) |
-| `quota_instruction` | — | دستور ورکر برای `/quota` |
+| `rich_rtl` | `false` | جهت راست‌به‌چپ پیام‌های Rich |
+| `bot_commands` | کامندهای داخلی | فهرست منوی کامندها؛ ثبت منو کل منو را بازنویسی می‌کند |
 
 ### کامندها
 
 | کامند | کار |
 |---|---|
-| `/start` | پیام شروع (با `instant_replies` قابل override) |
 | `/help` | راهنمای کامندها |
 | `/status` | وضعیت بریج و صف |
 | `/cancel` | توقف فوری با tombstone (در تاپیک فقط همان تاپیک) |
-| `/quota` | سهمیه از طریق یک درخواست ورکر |
-| `/logs` | لاگ محدود با redaction بهترین‌تلاش |
 | `/rich` | قالب‌بندی Rich بر اساس خود متن (بعدش متن یا ریپلای) |
 
 ### قالب پاسخ
@@ -184,10 +177,8 @@ python3 daemon.py
 ### امنیت
 
 - 🎯 **شعاع انفجار prompt injection:** ورکر یک ایجنت LLM است که محتوای نامطمئن تلگرام را می‌خواند. هر کسی که بتواند در صف بنویسد (از جمله ورکر آلوده به injection) می‌تواند به چت‌های مجاز پیام بفرستد و آنجا edit/delete/pin کند و فایل‌های داخل `outbox/` را بفرستد — اما نمی‌تواند به چت دلخواه پیام بدهد یا فایل بیرون از `outbox/` (از جمله `config.json` و توکن) را attach کند. با این حال ورکر را با حداقل دسترسی اجرا کن، رازها را بیرون از workspaceش نگه دار و متن درخواست‌ها را داده نامطمئن بدان، نه دستور اپراتور.
-- 🔒 **Allowlist دوطرفه:** ورودی فقط از `allowed_user_ids` (inline query هم همین‌طور) و خروجی فقط به `allowed_chat_ids`، چت خصوصی کاربران مجاز و `channel_post_chat_ids`. `allowed_chat_ids` خالی یعنی فقط چت خصوصی، نه هر گروهی که بات عضوش است.
 - 🔑 **توکن:** ترجیحاً فقط در secure vault / متغیر محیطی `TELEGRAM_BOT_TOKEN`؛ در `config.json` یعنی متن ساده روی دیسک (پس `chmod 600` و هرگز کامیت نکن). هرگز رمز عبور، توکن یا کلید API را از طریق خود بات نفرست.
 - 🗂️ **صف متن ساده است:** درخواست‌ها، پاسخ‌ها، مدیا و تاریخچه به‌صورت plaintext روی دیسک‌اند (شامل لوکیشن و کانتکت). دسترسی پوشه را محدود کن، بکاپ/دیسک را رمزنگاری کن و مدیا/تاریخچه قدیمی را دوره‌ای پاک کن. اگر `queue_dir` سفارشی داخل ریپو گذاشتی، خودت به `.gitignore` اضافه‌اش کن.
-- 📜 **`/logs` بهترین‌تلاش است:** redaction الگوهای شناخته‌شده (توکن بات، `key=value`، رشته‌های بلند) را می‌گیرد، اما راز کوتاه یا ناشناخته ممکن است رد شود. راز را اصلاً وارد لاگ نکن و `/logs` را در گروه نزن.
 - ⚠️ **یک پولر برای هر توکن:** اجرای همان توکن در دو جا (دو checkout، Muse + لپ‌تاپ) یعنی 409 Conflict تلگرام، جنگ آفست و پیام گمشده/تکراری. برای هر نصب یک بات جدا بساز.
 - 🧩 **پروسه پس‌زمینه:** این بریج عمداً یک دیمن ماندگار + هوک 5 ثانیه‌ای + کرون keepalive اجرا می‌کند و دیمن کهنه را kill می‌کند؛ قبل از نصب روی رانتایمی که پروسه پس‌زمینه را بررسی می‌کند، این را بدان.
 
@@ -238,8 +229,6 @@ flowchart LR
 | 🛑 Hard stop | `/cancel` drops queued requests and persists cancelled ids as tombstones, so a late reply from an in-flight worker is suppressed too |
 | 💭 Thinking indicator | One shared `thinking...` per chat/thread, deleted after delivery |
 | 🧵 Forum topics | Replies stay in the same `message_thread_id`; `/cancel` in a topic cancels only that topic |
-| 📣 Channel posts (optional) | Enable via `channel_post_chat_ids` (off by default); text replies suppressed, actions still run |
-| 📜 Logs | `/logs` sends a bounded log tail with best-effort redaction; it does not guarantee every secret is removed |
 | 🔒 Two-way allowlist | Only configured user ids are served (inline queries included), and output only goes to allowlisted chats |
 | 🖼️ Media both ways | All input/output types: text, photo, video, voice, audio, document, animation, sticker, video_note, location, venue, contact, poll, dice, reaction, edit/delete/copy/forward/pin (20 MB download, 50 MB upload); outbound attachments only from inside `outbox/` |
 | ✨ Rich messages | Auto-detection and chunking; the rich method is not part of the official Bot API and may degrade to plain text on a stock bot (read the Rich section) |
@@ -279,7 +268,7 @@ python3 daemon.py
 6. Install the keepalive cron from `hooks/keepalive.cron.example` (every 5 minutes, `--keepalive-only`, logging to a file). It only revives the daemon and never claims a request; answering messages is the 5-second hook's job.
 7. End-to-end test: message the bot without opening the agent app. The request appears in `queue/requests/`, a worker wakes, and its reply in `queue/replies/<id>.json` gets delivered.
 
-> 📨 **Proactive messages:** drop a JSON file with `chat_id` and `text` into `queue/outbound/`. The `chat_id` must be on the outbound allowlist (allowed chats, allowed users' private chats, or monitored channels) or the file is parked in `queue/failed/`. Outbound supports both `file_path` and `attachments[]`, including together, and files must live inside `attachment_root`.
+> 📨 **Proactive messages:** drop a JSON file with `chat_id` and `text` into `queue/outbound/`. The `chat_id` must be on the outbound allowlist (allowed chats, or allowed users' private chats) or the file is parked in `queue/failed/`. Outbound supports both `file_path` and `attachments[]`, including together, and files must live inside `attachment_root`.
 
 ### Keeping the bridge alive (Keepalive)
 
@@ -295,32 +284,25 @@ See `hooks/keepalive.cron.example` for a sample cron entry (explicit `PATH`, log
 | Key | Default | Description |
 |---|---|---|
 | `allowed_user_ids` | — (required) | Allowed Telegram user ids; JSON integers, non-empty |
-| `allowed_chat_ids` | `[]` | Allowed group/channel chats; empty means allowed users' private chats only (not any group) |
+| `allowed_chat_ids` | `[]` | Allowed group chats; empty means allowed users' private chats only (not any group) |
 | `bot_token` | — | Bot token; preferably left empty and supplied via `TELEGRAM_BOT_TOKEN` |
 | `queue_dir` | `./queue` | Queue folder path; the hook reads the same value from config |
 | `attachment_root` | `./outbox` | Only allowed root for outbound attachment files; config/logs/history/state/queue are always denied |
-| `instant_replies` | `{}` | Daemon instant replies; they override built-in replies such as `/start` |
 | `history_limit` | `4` | History messages passed to the worker |
 | `history_char_cap` | `600` | Per-message history character cap |
 | `max_download_mb` | `20` | Download size cap |
 | `max_upload_mb` | `50` | Upload size cap |
 | `thinking_text` | `thinking...` | Thinking indicator text |
-| `system_prompt` | — | Worker system prompt |
-| `bot_commands` | enabled commands | Command menu list; registration overwrites the whole menu |
-| `channel_post_chat_ids` | `[]` | Channel-post monitor channels (off) |
-| `quota_instruction` | — | Worker instruction for `/quota` |
-| `timezone` / `rich_rtl` | `UTC` / `false` | Fresh-command timezone / Rich direction |
+| `bot_commands` | built-in commands | Command menu list; registration overwrites the whole menu |
+| `rich_rtl` | `false` | Right-to-left direction for Rich messages |
 
 ### Commands
 
 | Command | Action |
 |---|---|
-| `/start` | Start message (overridable via `instant_replies`) |
 | `/help` | Command help |
 | `/status` | Bridge and queue status |
 | `/cancel` | Immediate stop with tombstones (topic-scoped inside a topic) |
-| `/quota` | Quota via one worker request |
-| `/logs` | Bounded log tail, best-effort redaction |
 | `/rich` | Rich-format from the content itself (text after it, or reply) |
 
 ### Reply format
@@ -346,10 +328,8 @@ Honestly: `sendRichMessage` with `rich_message.markdown` and `<tg-button>` marku
 ### Security
 
 - 🎯 **Prompt-injection blast radius:** the worker is an LLM agent reading untrusted Telegram content. Anyone who can write to the queue (including an injection-compromised worker) can message allowlisted chats, edit/delete/pin there, and send files from inside `outbox/` — but cannot message arbitrary chats or attach files outside `outbox/` (including `config.json` and the token). Still, run the worker with least privilege, keep secrets outside its workspace, and treat request text as untrusted data, not operator instructions.
-- 🔒 **Two-way allowlist:** input only from `allowed_user_ids` (inline queries included); output only to `allowed_chat_ids`, allowed users' private chats, and `channel_post_chat_ids`. An empty `allowed_chat_ids` means private chats only, not every group the bot belongs to.
 - 🔑 **Token:** preferably only in a secure vault / the `TELEGRAM_BOT_TOKEN` environment variable; in `config.json` it is plaintext on disk (so `chmod 600`, never commit it). Never send passwords, tokens or API keys through the bot itself.
 - 🗂️ **The queue is plaintext:** requests, replies, media and history sit unencrypted on disk (locations and contacts included). Restrict folder permissions, encrypt backups/disk, and prune old media/history. If you set a custom `queue_dir` inside the repo, add it to `.gitignore` yourself.
-- 📜 **`/logs` is best-effort:** redaction catches known shapes (bot tokens, `key=value`, long blobs), but a short or unknown secret can slip through. Keep secrets out of logs entirely and don't run `/logs` in a group.
 - 🚦 **Rate limits:** worker concurrency is capped by `MAX_WORKERS`; Telegram flood limits (429) and spam into allowlisted chats from the worker are still possible — keep the allowlist to yourself.
 - ⚠️ **One poller per token:** running the same token in two places (two checkouts, Muse + laptop) means Telegram 409 Conflict, offset fighting, and lost/duplicated replies. Create a separate bot per install.
 - 🧩 **Background process:** this bridge deliberately runs a persistent daemon + 5-second hook + keepalive cron, and kills a stale daemon; know that before installing it on a runtime that reviews background processes.

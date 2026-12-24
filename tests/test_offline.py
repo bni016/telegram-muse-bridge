@@ -13,7 +13,7 @@ shutil.copy(ROOT / "daemon.py", TMP / "daemon.py")
 TOKEN = "123456789:" + "A" * 35
 (TMP / "config.json").write_text(json.dumps({
     "allowed_user_ids": [111], "allowed_chat_ids": [-1001],
-    "channel_post_chat_ids": [-1002], "bot_token": TOKEN,
+    "bot_token": TOKEN,
     "attachment_root": "outbox"}))
 os.environ.pop("TELEGRAM_BOT_TOKEN", None)
 spec = importlib.util.spec_from_file_location("daemon", TMP / "daemon.py")
@@ -54,8 +54,8 @@ check("empty allowlist rejected", raises_systemexit(
     lambda: d.validate_config(dict(cfg, allowed_user_ids=[]))))
 malformed = TMP / "bad.json"; malformed.write_text("{not json")
 check("malformed json fatal", raises_systemexit(lambda: d.load_config(malformed)))
-check("commands generic", [c["command"] for c in cfg["bot_commands"]][:4]
-      == ["start", "help", "status", "quota"])
+check("commands generic", [c["command"] for c in cfg["bot_commands"]]
+      == ["start", "help", "status", "cancel", "rich"])
 
 # outbound attachments shape
 atts = d.outbound_attachments({"file_path": "/a.pdf", "type": "document",
@@ -86,7 +86,7 @@ except OSError:
 # outbound chat allowlist (H2)
 check("private user chat allowed", d.chat_allowed(111))
 check("allowed group allowed", d.chat_allowed(-1001))
-check("channel chat allowed", d.chat_allowed(-1002))
+check("unlisted group denied", not d.chat_allowed(-1002))
 check("random chat denied", not d.chat_allowed(999))
 check("string chat denied", not d.chat_allowed("111"))
 

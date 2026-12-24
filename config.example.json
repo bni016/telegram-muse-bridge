@@ -5,16 +5,10 @@
   "allowed_chat_ids": [],
   "bot_token": "PUT_YOUR_BOT_TOKEN_HERE_OR_USE_TELEGRAM_BOT_TOKEN_ENV",
   "queue_dir": "./queue",
-  "system_prompt": "You are a personal assistant. Reply helpfully.",
-  "instant_replies": {
-    "/start": "Bridge is running. Send a message."
-  },
   "history_limit": 4,
   "history_char_cap": 600,
   "thinking_text": "thinking...",
   "rich_rtl": false,
-  "timezone": "UTC",
-  "language": "fa",
   "attachment_root": "outbox",
   "max_download_mb": 20,
   "max_upload_mb": 50,
@@ -32,14 +26,6 @@
       "description": "Bridge status"
     },
     {
-      "command": "quota",
-      "description": "Quota"
-    },
-    {
-      "command": "logs",
-      "description": "Bridge logs"
-    },
-    {
       "command": "cancel",
       "description": "Cancel queue"
     },
@@ -47,7 +33,5 @@
       "command": "rich",
       "description": "Render text as Rich"
     }
-  ],
-  "quota_instruction": "Report the live quota/usage you can verify, as a clean Rich table. Never invent numbers.",
-  "channel_post_chat_ids": []
+  ]
 }

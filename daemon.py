@@ -14,28 +14,22 @@ Idle cost is zero agent tokens: no AI API is called by this daemon.
 import fcntl, html, json, os, re, sys, threading, time, urllib.error, urllib.parse, urllib.request, uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from zoneinfo import ZoneInfo
 
 BRIDGE = Path(__file__).resolve().parent
 CONFIG_PATH = Path(os.environ.get("BRIDGE_CONFIG", BRIDGE / "config.json"))
 DEFAULTS = {
     "allowed_user_ids": [], "allowed_chat_ids": [],
     "bot_token": "", "queue_dir": "./queue",
-    "system_prompt": "You are a personal assistant. Reply helpfully.",
-    "instant_replies": {}, "history_limit": 4, "history_char_cap": 600,
+    "history_limit": 4, "history_char_cap": 600,
     "thinking_text": "thinking...", "rich_rtl": False,
-    "timezone": "UTC", "attachment_root": "outbox", "language": "fa",
+    "attachment_root": "outbox",
     "max_download_mb": 20, "max_upload_mb": 50,
     "bot_commands": [
         {"command": "start", "description": "Start"},
         {"command": "help", "description": "Help"},
         {"command": "status", "description": "Bridge status"},
-        {"command": "quota", "description": "Quota"},
-        {"command": "logs", "description": "Bridge logs"},
         {"command": "cancel", "description": "Cancel queue"},
         {"command": "rich", "description": "Render text as Rich"}],
-    "quota_instruction": "Report the live quota/usage you can verify, as a clean Rich table. Never invent numbers; say plainly what is unavailable. Reply as {\"text\": \"...\", \"rich\": true}.",
-    "channel_post_chat_ids": [],
 }
 KNOWN_CONFIG_KEYS = set(DEFAULTS)
 _TOKEN_RE = re.compile(r"\d+:[\w-]{30,}")
@@ -72,7 +66,7 @@ def validate_config(cfg):
         errs.append("bot_token missing/placeholder/malformed: set a real token "
                     "via TELEGRAM_BOT_TOKEN env (preferred) or config bot_token, "
                     "format '<digits>:<30+ chars>'")
-    for key in ("allowed_user_ids", "allowed_chat_ids", "channel_post_chat_ids"):
+    for key in ("allowed_user_ids", "allowed_chat_ids"):
         v = cfg.get(key)
         if not isinstance(v, list) or any(
                 not isinstance(x, int) or isinstance(x, bool) for x in v):
@@ -80,16 +74,9 @@ def validate_config(cfg):
                         f"(numeric strings like \"123\" are rejected; use 123)")
     if isinstance(cfg.get("allowed_user_ids"), list) and not cfg["allowed_user_ids"]:
         errs.append("allowed_user_ids must be non-empty (your numeric Telegram user id)")
-    for key in ("queue_dir", "system_prompt", "thinking_text", "timezone",
-                "attachment_root", "quota_instruction"):
+    for key in ("queue_dir", "thinking_text", "attachment_root"):
         if not isinstance(cfg.get(key), str) or not cfg[key].strip():
             errs.append(f"{key} must be a non-empty string")
-    if cfg.get("language") not in ("fa", "en"):
-        errs.append('language must be "fa" or "en"')
-    try:
-        ZoneInfo(str(cfg.get("timezone")))
-    except Exception:
-        errs.append(f"timezone {cfg.get('timezone')!r} is not a valid IANA timezone")
     for key, lo in (("history_limit", 0), ("history_char_cap", 0),
                     ("max_download_mb", 1), ("max_upload_mb", 1)):
         v = cfg.get(key)
@@ -98,10 +85,6 @@ def validate_config(cfg):
     for key in ("rich_rtl",):
         if not isinstance(cfg.get(key), bool):
             errs.append(f"{key} must be true or false")
-    ir = cfg.get("instant_replies")
-    if not isinstance(ir, dict) or any(not isinstance(k, str) or
-                                       not isinstance(v, str) for k, v in ir.items()):
-        errs.append("instant_replies must be an object of string -> string")
     bc = cfg.get("bot_commands")
     if not isinstance(bc, list) or any(
             not isinstance(c, dict)
@@ -124,8 +107,6 @@ HISTORY = BRIDGE / "history.jsonl"
 THINKING = BRIDGE / "thinking.json"
 ALLOW_USERS = set(CFG["allowed_user_ids"]) if isinstance(CFG.get("allowed_user_ids"), list) else set()
 ALLOW_CHATS = set(CFG["allowed_chat_ids"]) if isinstance(CFG.get("allowed_chat_ids"), list) else set()
-SYSTEM_PROMPT = CFG["system_prompt"] if isinstance(CFG.get("system_prompt"), str) else ""
-INSTANT = CFG.get("instant_replies") if isinstance(CFG.get("instant_replies"), dict) else {}
 lock = threading.RLock()
 thinking_lock = threading.RLock()
 _log_lock = threading.Lock()
@@ -142,15 +123,14 @@ except Exception:
 TOKEN = CFG["bot_token"] if isinstance(CFG.get("bot_token"), str) else ""
 LOG_PATH = BRIDGE / "daemon.log"
 CANCELLED_PATH = BRIDGE / "cancelled.json"
-CHANNEL_CHATS = set(CFG.get("channel_post_chat_ids") or []) \
-    if isinstance(CFG.get("channel_post_chat_ids"), list) else set()
+
 
 
 def allowed_outbound_chats():
-    """Chats the daemon may ever send to / act in: explicitly allowed chats,
-    allowed users' private chats (chat_id == user_id), channel-post chats.
-    Empty allowed_chat_ids therefore means private chats + channels only."""
-    return set(ALLOW_CHATS) | set(ALLOW_USERS) | set(CHANNEL_CHATS)
+    """Chats the daemon may ever send to / act in: explicitly allowed chats
+    and allowed users' private chats (chat_id == user_id).
+    Empty allowed_chat_ids therefore means private chats only."""
+    return set(ALLOW_CHATS) | set(ALLOW_USERS)
 
 
 def chat_allowed(chat_id):
@@ -160,7 +140,7 @@ def chat_allowed(chat_id):
 
 def scrub(text):
     """Remove the bot token (and secret-shaped strings) from any text that
-    may be logged, stored in queue JSON, or sent back via /logs."""
+    may be logged or stored in queue JSON."""
     t = str(text)
     if TOKEN:
         t = t.replace(TOKEN, "<redacted>").replace(f"bot{TOKEN}", "bot<redacted>")
@@ -175,7 +155,7 @@ def scrub(text):
 def log(msg):
     line = f"{datetime.now(timezone.utc).isoformat()} {scrub(msg)}"
     print(line, flush=True)
-    # Daemon writes its own log (0600) so /logs works however it was started.
+    # Daemon writes its own log (0600) however it was started.
     try:
         with _log_lock:
             fd = os.open(LOG_PATH, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
@@ -248,7 +228,7 @@ def load_json(path, default):
 
 
 def now_iso():
-    return datetime.now(timezone.utc).astimezone().isoformat()
+    return datetime.now(timezone.utc).isoformat()
 
 
 def _utf16_len(text):
@@ -880,28 +860,17 @@ def cancel_all(chat_id, thread=None):
     return n
 
 
-# language: "fa" (default, original behaviour) or "en" for hardcoded replies
 _STRINGS = {
-    "fa": {
-        "start": "سلام 👋 بریج وصله، پیام بده.",
-        "cancelled": "کنسل شد ✅ ({n} درخواست)", "queue_empty": "صف خالیه ✅",
-        "status": "بریج سالمه ✅ صف: {q}",
-        "no_logs": "# 📜 لاگ بریج\n\n> لاگی پیدا نشد.", "logs_title": "# 📜 لاگ بریج",
-        "rich_hint": "متن را بعد از /rich بفرست، یا روی یک پیام ریپلای کن و /rich بزن.",
-    },
-    "en": {
-        "start": "Hi 👋 Bridge is connected, send a message.",
-        "cancelled": "Cancelled ✅ ({n} requests)", "queue_empty": "Queue is empty ✅",
-        "status": "Bridge healthy ✅ queue: {q}",
-        "no_logs": "# 📜 Bridge logs\n\n> No log found.", "logs_title": "# 📜 Bridge logs",
-        "rich_hint": "Send text after /rich, or reply to a message with /rich.",
-    },
+    "start": "Hi \U0001f44b Bridge is connected, send a message.",
+    "cancelled": "Cancelled \u2705 ({n} requests)",
+    "queue_empty": "Queue is empty \u2705",
+    "status": "Bridge healthy \u2705 queue: {q}",
+    "rich_hint": "Send text after /rich, or reply to a message with /rich.",
 }
 
 
 def _t(key, **kw):
-    lang = CFG.get("language") if CFG.get("language") in _STRINGS else "fa"
-    return _STRINGS[lang][key].format(**kw)
+    return _STRINGS[key].format(**kw)
 
 
 BOT_COMMANDS = CFG["bot_commands"] if isinstance(CFG.get("bot_commands"), list) else []
@@ -929,38 +898,18 @@ def register_commands():
     return results[-1]
 
 
-QUOTA_INSTRUCTION = CFG["quota_instruction"] if isinstance(CFG.get("quota_instruction"), str) else ""
-
-
-def _recent_logs_text(limit_lines=30, limit_chars=3400):
-    """Bounded, redacted tail of the daemon log for /logs. Deny-by-default:
-    token scrub + bearer/credential-URL/secret-assignment/long-blob removal."""
-    try:
-        lines = LOG_PATH.read_text(
-            encoding="utf-8", errors="replace").splitlines()[-limit_lines:]
-    except Exception:
-        lines = []
-    if not lines:
-        return _t("no_logs")
-    text = scrub("\n".join(lines))
-    text = re.sub(r"(?i)\bbearer\s+\S+", "bearer <redacted>", text)
-    text = re.sub(r"\b[A-Za-z0-9_\-]{32,}\b", "<redacted>", text)
-    text = text.replace(chr(96)*3, chr(39)*3)
-    if len(text) > limit_chars:
-        text = text[-limit_chars:]
-        text = text[text.find("\n") + 1:] if "\n" in text else text
-    return f"{_t('logs_title')}\n\n```\n{text}\n```"
-
-
 RICH_FORMAT_INSTRUCTION = (
-    "درخواست /rich است: فقط قالب و ساختار متن منبع را بازنویسی کن و آن را بر اساس "
-    "خود محتوایش به بهترین شکل Telegram Rich دربیاور؛ قالب آماده یا کش‌شده استفاده نکن. "
-    "ساختار را از خود متن انتخاب کن: تیتر مناسب، خلاصه کوتاه در بلاک‌کوت فقط اگر به متن می‌خورد، "
-    "بخش‌بندی، جدول برای داده ساخت‌یافته/کلید-مقدار/مقایسه، لیست برای موارد، "
-    "بلاک کد برای کامند و کد، جزئیات یا پانویس فقط وقتی واقعاً مفید است، و بولد/زیرخط/اسپویلر کم و به‌جا. "
-    "همه واقعیت‌ها، عددها، لینک‌ها، کد و معنای متن را دقیق حفظ کن؛ هیچ واقعیت تازه‌ای اضافه نکن و "
-    "درباره قالب‌بندی توضیح نده. زبان و جهت متن منبع را نگه دار. "
-    "خروجی فقط متن Rich نهایی باشد و فایل پاسخ را دقیقاً با {\"text\": \"...\", \"rich\": true} بنویس."
+    "This is a /rich request: rewrite only the formatting and structure of "
+    "the source text into the best Telegram Rich form for its own content; "
+    "do not use a ready-made or cached template. Choose the structure from "
+    "the text itself: a fitting heading, a short blockquote summary only if "
+    "it suits the text, sections, a table for structured/key-value/comparison "
+    "data, lists for items, code blocks for commands and code, details or a "
+    "footnote only when genuinely useful, and sparing bold/underline/spoiler. "
+    "Preserve every fact, number, link, code and meaning exactly; add no new "
+    "facts and do not explain the formatting. Keep the source language and "
+    "direction. Output only the final Rich text, writing the reply file "
+    "exactly as {\"text\": \"...\", \"rich\": true}."
 )
 
 
@@ -1007,15 +956,6 @@ def handle_message(msg):
     has_media = any(k in msg for k in ("photo", "document", "voice", "audio",
                                        "video", "animation", "sticker",
                                        "video_note"))
-    # instant_replies win over every hardcoded command (config is explicit).
-    instant = INSTANT.get(text) if text in INSTANT else (
-        INSTANT.get(cmd) if cmd and text.split()[0].split("@")[0].lower() == cmd
-        and len(text.split()) == 1 else None)
-    if instant is not None and not has_media:
-        send_text(chat_id, instant, thread, msg.get("message_id"))
-        history_add("user", text, chat_id, thread)
-        history_add("assistant", instant, chat_id, thread)
-        return
     if cmd == "/cancel":
         n = cancel_all(chat_id, thread)
         send_text(chat_id, _t("cancelled", n=n) if n else _t("queue_empty"),
@@ -1025,32 +965,16 @@ def handle_message(msg):
         send_text(chat_id, _t("start"), thread)
         return
     if cmd == "/help":
-        if CFG.get("language") == "en":
-            lines = ["Hi 👋", "Send a message, photo, voice, music, video or file.",
-                     "/status bridge status", "/quota quota", "/logs bridge logs",
-                     "/cancel cancel the queue",
-                     "/rich reformat text as Rich (text after it, or reply)"]
-        else:
-            lines = ["سلام 👋", "پیام، عکس، ویس، موزیک، ویدیو و فایل بفرست.",
-                     "/status وضعیت بریج", "/quota سهمیه", "/logs لاگ بریج",
-                     "/cancel کنسل صف",
-                     "/rich متن را بر اساس محتوایش Rich می‌کند (متن بعدش یا ریپلای)"]
+        lines = ["Hi \U0001f44b",
+                 "Send a message, photo, voice, music, video or file.",
+                 "/status bridge status",
+                 "/cancel cancel the queue",
+                 "/rich reformat text as Rich (text after it, or reply)"]
         send_text(chat_id, chr(10).join(lines), thread)
         return
     if cmd == "/status":
         q = len(list((QUEUE / "requests").glob("*.json")))
         send_text(chat_id, _t("status", q=q), thread)
-        return
-    if cmd == "/quota":
-        # Daemon cannot read live quota itself; one normal worker request.
-        rid = str(uuid.uuid4())
-        _queue_request(msg, rid, None, extra_instruction=QUOTA_INSTRUCTION,
-                       text_override="سهمیه زنده را در جدول Rich بگو.",
-                       kind="quota", extra_fields={"quota": True})
-        return
-    if cmd == "/logs":
-        send_text(chat_id, _recent_logs_text(), thread,
-                  msg.get("message_id"), rich=True)
         return
     if cmd == "/rich":
         # Actually rich-format from the content itself,
@@ -1062,11 +986,11 @@ def handle_message(msg):
             send_text(chat_id, _t("rich_hint"), thread, msg.get("message_id"))
             return
         rid = str(uuid.uuid4())
-        note = ("\n\n[توجه: متن منبع به 12000 نویسه محدود شد و ادامه‌اش بریده شده است.]"
+        note = ("\n\n[Note: the source text was truncated to 12000 characters.]"
                 if truncated else "")
-        req_text = ("این متن را فقط از نظر قالب و ساختار، به بهترین شکل Telegram Rich "
-                    "بازنویسی کن:\n\n--- متن منبع ---\n" + src + note +
-                    "\n--- پایان متن منبع ---")
+        req_text = ("Rewrite this text in formatting and structure only, in the "
+                    "best Telegram Rich form:\n\n--- source text ---\n" + src + note +
+                    "\n--- end of source text ---")
         _queue_request(msg, rid, None, extra_instruction=RICH_FORMAT_INSTRUCTION,
                        text_override=req_text, kind="rich_format",
                        extra_fields={"rich_format": True,
@@ -1137,7 +1061,7 @@ def _queue_request(msg, rid, media, extra_instruction=None,
            "message_id": msg.get("message_id"), "message_thread_id": thread,
            "text": text_override if text_override is not None else text,
            "history": history_tail(chat_id=chat_id, thread=thread),
-           "system_prompt": SYSTEM_PROMPT + (("\n\n" + extra_instruction) if extra_instruction else ""),
+           "instruction": extra_instruction or "",
            "media": media, "reply_to": reply_ctx, "created_at": now_iso(),
            "input_kinds": kinds, "media_group_id": msg.get("media_group_id"),
            "forward_origin": msg.get("forward_origin"),
@@ -1293,10 +1217,6 @@ def deliver_reply(path):
     st = _delivery_state(reply)
     if st.get("next_try", 0) > time.time():
         return False  # backing off; other files still deliver
-    if text and req.get("kind") == "channel_post":
-        log(f"suppressed channel text reply {rid}")
-        text = ""
-        st["text_sent"] = True
     try:
         if text and not st["text_sent"]:
             progress = {"chunks_sent": int(st.get("text_chunks_sent") or 0)}
@@ -1503,10 +1423,10 @@ def queue_generic(kind, user_id, chat_id, thread, text, raw, message_id=None):
            "user_id": user_id, "message_id": message_id,
            "message_thread_id": thread, "text": text or "",
            "history": history_tail(chat_id=chat_id, thread=thread),
-           "system_prompt": SYSTEM_PROMPT,
+           "instruction": "",
            "input_kinds": [kind], "raw": raw, "created_at": now_iso()}
     atomic_write(QUEUE / "requests" / f"{rid}.json", req)
-    if chat_id is not None and kind != "channel_post":
+    if chat_id is not None:
         send_thinking(rid, chat_id, thread)
     log(f"queued {kind} {rid}")
     return True
@@ -1517,24 +1437,10 @@ def handle_update(upd):
         handle_message(upd["message"]); return
     if upd.get("business_message"):
         handle_message(upd["business_message"]); return
-    if upd.get("edited_message") or upd.get("edited_business_message") \
-            or upd.get("edited_channel_post"):
-        # Edits are ignored (logged), never re-queued: re-queueing duplicates
-        # answers and lets a caption-edit workflow retrigger itself in a loop.
-        log("ignored edited message/channel post (edits do not retrigger)")
-        return
-    if upd.get("channel_post"):
-        m = upd["channel_post"]
-        chat_id = (m.get("chat") or {}).get("id")
-        # Optional, disabled by default: queue posts only from channels
-        # explicitly listed in channel_post_chat_ids. Text replies to
-        # channel_post requests are suppressed in deliver_reply (silent
-        # edit/caption workflows); actions still run.
-        if chat_id in CHANNEL_CHATS:
-            queue_generic("channel_post", next(iter(ALLOW_USERS), None), chat_id,
-                          m.get("message_thread_id"),
-                          m.get("text") or m.get("caption") or "", m,
-                          m.get("message_id"))
+    if upd.get("edited_message") or upd.get("edited_business_message"):
+        # Edits are ignored (logged), never re-queued: re-queueing would
+        # duplicate answers.
+        log("ignored edited message (edits do not retrigger)")
         return
     if upd.get("callback_query"):
         cq = upd["callback_query"]
@@ -1572,8 +1478,7 @@ def handle_update(upd):
             return
 
 
-_ALLOWED_UPDATES = ["message", "edited_message", "channel_post",
-                    "edited_channel_post", "business_connection",
+_ALLOWED_UPDATES = ["message", "edited_message", "business_connection",
                     "business_message", "edited_business_message",
                     "deleted_business_messages", "message_reaction",
                     "message_reaction_count", "inline_query",
