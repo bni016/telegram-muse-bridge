@@ -14,7 +14,8 @@
   "thinking_text": "thinking...",
   "rich_rtl": false,
   "timezone": "UTC",
-  "attachment_root": ".",
+  "language": "fa",
+  "attachment_root": "outbox",
   "max_download_mb": 20,
   "max_upload_mb": 50,
   "bot_commands": [
@@ -61,5 +62,5 @@
   ],
   "quota_instruction": "Report the live quota/usage you can verify, as a clean Rich table. Never invent numbers.",
   "channel_post_chat_ids": [],
-  "enable_fresh_commands": true
+  "enable_fresh_commands": false
 }

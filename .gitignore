@@ -1,13 +1,34 @@
+# Secrets and local config (never commit a bot token)
 config.json
+config.json.bak
+*.bak
 .env
+.env.*
+!.env.example
+
+# Queue: plaintext requests/replies/claims/media/outbound/failed.
+# NOTE: if you set a custom "queue_dir" inside this repo, add that
+# folder here too — only the default queue/ is covered below.
 queue/
+cancelled.json
+
+# Attachment outbox: files staged for sending (keep the folder, not contents)
+outbox/*
+!outbox/.gitkeep
+
+# Runtime state and logs (including rotations)
 state.json
 thinking.json
 history.jsonl
 heartbeat
 daemon.pid
+.daemon.pid.tmp.*
+.daemon-spawn-attempt
 daemon.lock
 daemon.instance.lock
-daemon.log
+daemon.log*
+keepalive.log*
+
+# Python
 __pycache__/
-*.pyc
+*.py[cod]
