@@ -104,6 +104,15 @@ python3 daemon.py
 
 > 📨 **پیام پیش‌دستانه:** یک فایل JSON با `chat_id` و `text` در `queue/outbound/` بینداز. در outbound هم `file_path` و هم `attachments[]` پشتیبانی می‌شود (هر دو با هم هم کار می‌کنند).
 
+### زنده نگه داشتن بریج (Keepalive)
+
+دیمن خودش نمی‌خوابد؛ چیزی که می‌خوابد یا ری‌استارت می‌شود محیط اجرای ایجنت است. برای همین زنده ماندن بریج دو لایه دارد:
+
+1. **هوک هر 5 ثانیه** (`hooks/queue-wake.sh`): صف را چک می‌کند و اگر دیمن مرده بود یا heartbeatش کهنه‌تر از 75 ثانیه شده بود، با `flock` و بررسی PID دوباره بلندش می‌کند؛ قفل و چک PID جلوی اجرای هم‌زمان دو دیمن (و در نتیجه پول تکراری از تلگرام) را می‌گیرد.
+2. **Keepalive هر 5 دقیقه**: یک کرون/زمان‌بند سبک که محیط اجرا را بیدار می‌کند و همان اسکریپت هوک را یک بار اجرا می‌کند تا دیمن چک و در صورت نیاز احیا شود. یعنی بعد از خواب یا ری‌استارت محیط، اولین پیام حداکثر حدود 5 دقیقه منتظر می‌ماند؛ پیام تلگرام به‌تنهایی محیط خوابیده را بیدار نمی‌کند و به محض برگشتن دیمن پردازش می‌شود.
+
+نمونه کرون در `hooks/keepalive.cron.example` هست. نکته‌ها: هر بات فقط یک پولر داشته باشد (توکن یک بات را دو جا اجرا نکن)، و زنده بودن واقعی یعنی پیامت بدون باز کردن اپ ایجنت جواب بگیرد؛ سالم بودن دیمن به‌تنهایی اثبات نیست.
+
 ### پیکربندی
 
 | کلید | پیش‌فرض | توضیح |
@@ -240,6 +249,15 @@ python3 daemon.py
 6. Message your bot. The request appears in `queue/requests/`; write a reply JSON to `queue/replies/<id>.json` and watch it deliver.
 
 > 📨 **Proactive messages:** drop a JSON file with `chat_id` and `text` into `queue/outbound/`. Outbound supports both `file_path` and `attachments[]`, including together.
+
+### Keeping the bridge alive (Keepalive)
+
+The daemon does not sleep on its own; what sleeps or restarts is the agent runtime environment. Keeping the bridge alive therefore has two layers:
+
+1. **5-second hook** (`hooks/queue-wake.sh`): checks the queue and, if the daemon is dead or its heartbeat is older than 75 seconds, restarts it under `flock` with a PID check; the lock and PID check prevent two daemons polling Telegram at the same time.
+2. **5-minute keepalive**: a lightweight cron/scheduled job that wakes the runtime environment and runs the same hook script once so the daemon is checked and revived if needed. After an environment sleep/restart, the first message therefore waits at most about 5 minutes; a Telegram message alone cannot wake a sleeping environment and is processed as soon as the daemon is back.
+
+See `hooks/keepalive.cron.example` for a sample cron entry. Notes: run only one poller per bot (never run the same bot token in two places), and real liveness means your message gets answered without opening the agent app; a healthy-looking daemon alone is not proof.
 
 ### Configuration
 

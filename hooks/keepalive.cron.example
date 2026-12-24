@@ -1,0 +1,5 @@
+# Keepalive: wake the runtime every 5 minutes and revive the daemon if needed.
+# Adjust BRIDGE_DIR and the script path to your installation.
+# The 5-second queue hook (queue-wake.sh) does the actual dead/stale check
+# under flock with a PID check, so this cron only needs to run it once.
+*/5 * * * * BRIDGE_DIR=/path/to/telegram-muse-bridge /path/to/telegram-muse-bridge/hooks/queue-wake.sh >/dev/null 2>&1
