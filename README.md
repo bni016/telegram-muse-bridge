@@ -2,8 +2,8 @@
 
 # 🤖 Telegram muse bridge
 
-**Connect a Telegram bot to your personal AI agent — with a shared folder, not an API key.**
-**بات تلگرام را به ایجنت شخصی‌ات وصل کن — با یک پوشه مشترک، نه کلید API.**
+**File-queue Telegram bridge architecture for Muse with Telegram Rich messages — zero idle tokens.**
+**معماری بریج صف فایل‌محور تلگرام برای Muse با پیام‌های Rich تلگرام — بدون مصرف توکن در حالت بیکار.**
 
 ![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)
 ![Platform](https://img.shields.io/badge/platform-Linux-lightgrey)
@@ -23,7 +23,7 @@
 
 ### این پروژه چیست؟
 
-یک بریج سبک و فایل‌محور بین بات تلگرام و ایجنت شخصی تو (مثل Muse). هیچ API هوش مصنوعی صدا زده نمی‌شود؛ فقط یک پوشه مشترک روی دیسک ردوبدل می‌شود.
+این پروژه فقط دو بخش دارد: معماری بریج صف فایل‌محور بین بات تلگرام و Muse، و قالب‌بندی پیام‌های Rich تلگرام. هیچ API هوش مصنوعی صدا زده نمی‌شود؛ فقط یک پوشه مشترک روی دیسک ردوبدل می‌شود.
 
 > 💡 **وقتی پیامی نیست، هیچ توکنی مصرف نمی‌شود.** دیمن فقط تلگرام را poll می‌کند و درخواست‌ها را به‌صورت فایل در صف می‌گذارد؛ هوک هر 5 ثانیه صف را چک می‌کند و فقط وقتی پیام تازه‌ای هست، یک ورکر ایجنت را بیدار می‌کند.
 >
@@ -190,7 +190,7 @@ python3 daemon.py
 
 ### What is this?
 
-A lightweight, file-based bridge between a Telegram bot and your personal agent (such as Muse). No AI API is called: just a shared folder on disk.
+This project has exactly two parts: the file-queue bridge architecture between a Telegram bot and Muse, and Telegram Rich message formatting. No AI API is called; only a shared folder on disk is exchanged.
 
 > 💡 **Idle costs zero agent tokens.** The daemon only polls Telegram and queues requests as files; a hook checks the queue every 5 seconds and wakes an agent worker only when a new message exists.
 >
