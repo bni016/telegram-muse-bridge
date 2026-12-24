@@ -7,6 +7,7 @@ history.jsonl
 heartbeat
 daemon.pid
 daemon.lock
+daemon.instance.lock
 daemon.log
 __pycache__/
 *.pyc

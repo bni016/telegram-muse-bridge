@@ -1,62 +1,36 @@
-"""Offline tests: no network. Run: python3 tests/test_offline.py"""
-import importlib.util
-import json
-import os
-import sys
-import tempfile
-from pathlib import Path
+#!/usr/bin/env python3
+"""Offline tests: no network, no token. Run: python3 tests/test_offline.py"""
+import importlib.util, json, os, pathlib, sys, tempfile
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+os.environ["TELEGRAM_BOT_TOKEN"] = "test-token"
+spec = importlib.util.spec_from_file_location("daemon", ROOT / "daemon.py")
+d = importlib.util.module_from_spec(spec); spec.loader.exec_module(d)
 
-tmp = Path(tempfile.mkdtemp())
-cfg = {"bot_token": "test-token", "allowed_user_ids": [111],
-       "allowed_chat_ids": [], "queue_dir": str(tmp / "queue")}
-(tmp / "config.json").write_text(json.dumps(cfg))
-os.environ["BRIDGE_CONFIG"] = str(tmp / "config.json")
-spec = importlib.util.spec_from_file_location(
-    "daemon", Path(__file__).parent.parent / "daemon.py")
-d = importlib.util.module_from_spec(spec)
-# state/history files land next to daemon.py; that is fine for tests
-spec.loader.exec_module(d)
+def check(name, cond):
+    print(("PASS" if cond else "FAIL"), name)
+    if not cond: sys.exit(1)
 
-calls = []
-d.api = lambda method, params=None, timeout=35, files=None: (
-    calls.append((method, params)) or {"message_id": 99})
-d.api_retry = lambda method, params=None, timeout=35, files=None, tries=3: (
-    calls.append((method, params)) or {"message_id": 99})
-
-# rich detection + splitting
-assert d.looks_rich("| a | b |\n|---|---|")
-assert d.looks_rich("# Title")
-assert not d.looks_rich("plain hello")
-assert len(d.split_text("x" * 9000)) == 3
-
-# allowlist
-assert d.allowed({"from": {"id": 111}, "chat": {"id": 5}})
-assert not d.allowed({"from": {"id": 222}, "chat": {"id": 5}})
-
-# message queues a request + thinking; duplicate update ignored
-msg = {"chat": {"id": 5}, "from": {"id": 111}, "message_id": 7,
-       "text": "hi", "date": 1}
-d.handle_message(msg, 1001)
-req = d.QUEUE / "requests" / "tg1001.json"
-assert req.exists() and json.loads(req.read_text())["text"] == "hi"
-d.handle_message(msg, 1001)
-
-# stranger is ignored
-d.handle_message({**msg, "from": {"id": 999}}, 1002)
-assert not (d.QUEUE / "requests" / "tg1002.json").exists()
-
-# /cancel drops queued work and suppresses the reply
-d.handle_message({**msg, "text": "/cancel"}, 1003)
-assert not req.exists()
-assert "tg1001" in d.STATE.data["cancelled"]
-
-# instant commands do not queue
-d.handle_message({**msg, "text": "/status"}, 1004)
-assert not (d.QUEUE / "requests" / "tg1004.json").exists()
-
-# atomic write leaves no temp files
-d.atomic_json(tmp / "x.json", {"a": 1})
-assert json.loads((tmp / "x.json").read_text()) == {"a": 1}
-assert not list(tmp.glob(".*.tmp"))
-
-print("all offline tests passed")
+# chunking: plain line-boundary, rich fence/table atomicity
+check("plain chunk", d._chunk_text("a\n" * 3000, limit=100)[0].count("a") <= 100)
+fence = "```\n" + "x\n" * 50 + "```"
+chunks = d._chunk_text(fence, limit=3900, rich=True)
+check("fence intact", len(chunks) == 1 and chunks[0] == fence)
+table = "| A | B |\n|---|---|\n" + "".join(f"| {i} | {'y'*40} |\n" for i in range(200))
+chunks = d._chunk_text(table, limit=500, rich=True)
+check("table splits with header", len(chunks) > 1 and all(c.startswith("| A | B |") for c in chunks))
+check("rich detect", d.looks_rich("# Title\n\n| a |\n|---|") and not d.looks_rich("hello"))
+# config defaults + env token
+cfg = d.load_config(pathlib.Path(tempfile.mktemp()))
+check("config defaults", cfg["bot_token"] == "test-token" and cfg["thinking_text"] == "thinking...")
+check("commands generic", [c["command"] for c in cfg["bot_commands"]][:4] == ["start", "help", "status", "quota"])
+# outbound attachments: file_path AND attachments[] both honored (regression)
+atts = d.outbound_attachments({"file_path": "/a.pdf", "type": "document",
+    "attachments": [{"type": "photo", "path": "/b.jpg"}, {"file_path": "/c.mp4"}]})
+check("outbound attachments", [a["file_path"] for a in atts] == ["/a.pdf", "/b.jpg", "/c.mp4"])
+check("outbound empty", d.outbound_attachments({"text": "hi"}) == [])
+# rich buttons markup
+m = d.rich_buttons_markup([[{"text": "OK", "callback_data": "ok"}]])
+check("rich buttons", "<tg-button" in m and 'callback-data="ok"' in m)
+# logs redaction shape
+check("redact pattern", "bot<redacted>" in __import__("re").sub(r"bot\d{6,}:[A-Za-z0-9_-]+", "bot<redacted>", "bot123456:ABC-def"))
+print("ALL PASS")

@@ -1,1 +1,65 @@
-{"allowed_chat_ids":[],"allowed_user_ids":[123456789],"bot_token":"PUT_YOUR_BOT_TOKEN_HERE_OR_USE_TELEGRAM_BOT_TOKEN_ENV","history_char_cap":1000,"history_limit":8,"max_download_mb":20,"max_upload_mb":50,"queue_dir":"./queue","thinking_text":"thinking..."}
+{
+  "allowed_user_ids": [
+    123456789
+  ],
+  "allowed_chat_ids": [],
+  "bot_token": "PUT_YOUR_BOT_TOKEN_HERE_OR_USE_TELEGRAM_BOT_TOKEN_ENV",
+  "queue_dir": "./queue",
+  "system_prompt": "You are a personal assistant. Reply helpfully.",
+  "instant_replies": {
+    "/start": "Bridge is running. Send a message."
+  },
+  "history_limit": 4,
+  "history_char_cap": 600,
+  "thinking_text": "thinking...",
+  "rich_rtl": false,
+  "timezone": "UTC",
+  "attachment_root": ".",
+  "max_download_mb": 20,
+  "max_upload_mb": 50,
+  "bot_commands": [
+    {
+      "command": "start",
+      "description": "Start"
+    },
+    {
+      "command": "help",
+      "description": "Help"
+    },
+    {
+      "command": "status",
+      "description": "Bridge status"
+    },
+    {
+      "command": "quota",
+      "description": "Quota"
+    },
+    {
+      "command": "logs",
+      "description": "Bridge logs"
+    },
+    {
+      "command": "cancel",
+      "description": "Cancel queue"
+    },
+    {
+      "command": "rich",
+      "description": "Render text as Rich"
+    },
+    {
+      "command": "vpn",
+      "description": "Fresh VPN configs"
+    },
+    {
+      "command": "proxy",
+      "description": "Fresh Telegram proxies"
+    },
+    {
+      "command": "tor",
+      "description": "Fresh Tor bridges"
+    }
+  ],
+  "quota_instruction": "Report the live quota/usage you can verify, as a clean Rich table. Never invent numbers.",
+  "channel_post_chat_ids": [],
+  "enable_fresh_commands": true
+}

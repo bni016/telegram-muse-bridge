@@ -59,16 +59,21 @@ flowchart LR
 | امکان | توضیح |
 |---|---|
 | 📁 صف فایل‌محور | `requests/ replies/ claims/ outbound/ failed/ media/` |
-| ⚡ 5 ورکر موازی | هر درخواست یک claim اتمیک؛ claim قدیمی‌تر از 180 ثانیه خودکار دوباره تلاش می‌شود |
+| ⚡ 2 ورکر موازی | claim اتمیک با noclobber؛ lease ‏300 ثانیه، claim یتیم بعد از 60 ثانیه پاک می‌شود؛ هوک داخل هر اجرا 5 ثانیه بازبینی می‌کند |
 | 🛑 توقف فوری | `/cancel` درخواست‌های در صف را حذف و پاسخ‌های در حال پردازش را سرکوب می‌کند |
-| 💭 نشانگر فکر کردن | پیام `thinking...` بعد از تحویل پاسخ حذف می‌شود |
+| 💭 نشانگر فکر کردن | یک `thinking...` مشترک برای هر چت/تاپیک؛ بعد از تحویل حذف می‌شود |
+| 🧵 تاپیک فروم | پاسخ‌ها در همان `message_thread_id` می‌مانند؛ `/cancel` در تاپیک فقط همان تاپیک را کنسل می‌کند |
+| 📣 پست کانال (اختیاری) | با `channel_post_chat_ids` فعال می‌شود (پیش‌فرض خاموش)؛ پاسخ متنی سرکوب و فقط action اجرا می‌شود |
+| 🔌 کامند تازه | `/proxy` ‏`/vpn` ‏`/tor` هر بار تازه و بدون کش، داخل خود دیمن و در ترد کوتاه |
+| 📜 لاگ امن | `/logs` دم لاگ محدود و redact‌شده را Rich می‌فرستد |
 | 🔒 Allowlist | فقط شناسه‌های کاربری پیکربندی‌شده سرویس می‌گیرند |
-| 🖼️ مدیا دوطرفه | متن، عکس، ویدیو، ویس، صدا، سند و انیمیشن (دانلود 20 MB، آپلود 50 MB، عکس 10 MB) |
-| ✨ پیام ریچ | جدول مارک‌داون، تیتر، بلاک کد، details و پانویس، با fallback خودکار به متن ساده |
+| 🖼️ مدیا دوطرفه | همه نوع ورودی/خروجی: متن، عکس، ویدیو، ویس، صدا، سند، انیمیشن، استیکر، video_note، لوکیشن، venue، کانتکت، poll، dice، ری‌اکشن، edit/delete/copy/forward/pin (دانلود 20 MB، آپلود 50 MB) |
+| ✨ پیام ریچ | تشخیص خودکار Rich، chunk ‏3900 با fence دست‌نخورده و جدولِ شکسته‌شده بین ردیف‌ها با تکرار هدر؛ fallback هر chunk به متن ساده |
 | 🔘 دکمه‌ها | دکمه اینلاین و دکمه ریچ داخل متن؛ هر کلیک یک درخواست تازه می‌شود |
 | 🛡️ تحویل مطمئن | جلوگیری از تحویل تکراری، retry با backoff آگاه از 429، پاسخ خراب در `failed/` |
 | 💾 بدون گم شدن پیام | آفست تلگرام فقط بعد از نوشته شدن فایل درخواست تأیید می‌شود |
-| 🕘 تاریخچه | 8 پیام اخیر به ورکر داده می‌شود |
+| 🕘 تاریخچه | پیام‌های اخیر همان چت/تاپیک به ورکر داده می‌شود (پیش‌فرض 4) |
+| 💓 Heartbeat/keepalive | heartbeat هر 15 ثانیه؛ هوک دیمن مرده یا heartbeat کهنه‌تر از 75 ثانیه را ری‌استارت می‌کند |
 
 ### نصب
 
@@ -97,7 +102,7 @@ python3 daemon.py
 5. هوک بیدارباش را به زمان‌بند ایجنتت وصل کن: `hooks/queue-wake.sh` را هر 5 ثانیه با `BRIDGE_DIR` روی این پوشه اجرا کن و از `hooks/hook-definition.example.json` به‌عنوان قالب پرامپت ورکر استفاده کن. توابع `wake()` و `silent()` را با رانتایم خودت تطبیق بده.
 6. به باتت پیام بده. درخواست در `queue/requests/` ظاهر می‌شود؛ یک JSON پاسخ در `queue/replies/<id>.json` بنویس و تحویلش را ببین.
 
-> 📨 **پیام پیش‌دستانه:** یک فایل JSON با `chat_id` و `text` در `queue/outbound/` بینداز تا بدون درخواست ارسال شود.
+> 📨 **پیام پیش‌دستانه:** یک فایل JSON با `chat_id` و `text` در `queue/outbound/` بینداز. در outbound هم `file_path` و هم `attachments[]` پشتیبانی می‌شود (هر دو با هم هم کار می‌کنند).
 
 ### پیکربندی
 
@@ -107,11 +112,16 @@ python3 daemon.py
 | `allowed_chat_ids` | `[]` | شناسه چت‌های مجاز (اختیاری) |
 | `bot_token` | — | توکن بات، یا متغیر محیطی `TELEGRAM_BOT_TOKEN` |
 | `queue_dir` | `./queue` | مسیر پوشه صف |
-| `history_limit` | `8` | تعداد پیام‌های تاریخچه برای ورکر |
-| `history_char_cap` | `1000` | سقف کاراکتر هر پیام تاریخچه |
+| `history_limit` | `4` | تعداد پیام‌های تاریخچه برای ورکر |
+| `history_char_cap` | `600` | سقف کاراکتر هر پیام تاریخچه |
 | `max_download_mb` | `20` | سقف دانلود فایل |
 | `max_upload_mb` | `50` | سقف آپلود فایل |
 | `thinking_text` | `thinking...` | متن نشانگر فکر کردن |
+| `system_prompt` | — | پرامپت سیستم ورکر |
+| `bot_commands` | 10 کامند | لیست کامل منوی کامندها (ثبت، کل منو را جایگزین می‌کند) |
+| `channel_post_chat_ids` | `[]` | کانال‌های مانیتور پست (خاموش) |
+| `attachment_root` | `.` | ریشه مجاز فایل‌های پیوست خروجی |
+| `timezone` / `rich_rtl` | `UTC` / `false` | منطقه زمانی کامندهای تازه / جهت Rich |
 
 ### کامندها
 
@@ -120,7 +130,11 @@ python3 daemon.py
 | `/start` | پیام شروع |
 | `/help` | راهنمای کامندها |
 | `/status` | وضعیت بریج و صف |
-| `/cancel` | توقف فوری همه پردازش‌ها |
+| `/cancel` | توقف فوری (در تاپیک فقط همان تاپیک) |
+| `/quota` | سهمیه از طریق یک درخواست ورکر |
+| `/logs` | لاگ محدود و redact‌شده |
+| `/rich` | قالب‌بندی Rich بر اساس خود متن (بعدش متن یا ریپلای) |
+| `/proxy` ‏`/vpn` ‏`/tor` | لیست تازه، بدون کش، داخل دیمن |
 
 ### قالب پاسخ
 
@@ -190,16 +204,21 @@ flowchart LR
 | Feature | Description |
 |---|---|
 | 📁 File queue | `requests/ replies/ claims/ outbound/ failed/ media/` |
-| ⚡ 5 parallel workers | One atomic claim per request; a claim older than 180s is retried automatically |
+| ⚡ 2 parallel workers | Atomic noclobber claims, 300s lease, orphan claims swept after 60s; the hook rechecks for 5s inside each run |
 | 🛑 Hard stop | `/cancel` drops queued requests and suppresses in-flight replies |
-| 💭 Thinking indicator | `thinking...` is deleted after the reply is delivered |
+| 💭 Thinking indicator | One shared `thinking...` per chat/thread, deleted after delivery |
+| 🧵 Forum topics | Replies stay in the same `message_thread_id`; `/cancel` in a topic cancels only that topic |
+| 📣 Channel posts (optional) | Enable via `channel_post_chat_ids` (off by default); text replies suppressed, actions still run |
+| 🔌 Fresh commands | `/proxy` `/vpn` `/tor` fetched fresh per tap, no cache, daemon-side in a short-lived thread |
+| 📜 Safe logs | `/logs` sends a bounded, redacted log tail as Rich |
 | 🔒 Allowlist | Only configured user ids are served |
-| 🖼️ Media both ways | Text, photos, video, voice, audio, documents, animations (20 MB download, 50 MB upload, 10 MB photo) |
-| ✨ Rich messages | Markdown tables, headings, code fences, details, footnotes, with plain-text fallback |
+| 🖼️ Media both ways | All input/output types: text, photo, video, voice, audio, document, animation, sticker, video_note, location, venue, contact, poll, dice, reaction, edit/delete/copy/forward/pin (20 MB download, 50 MB upload) |
+| ✨ Rich messages | Auto-detection, 3900-char chunking with intact code fences and tables split between rows (header repeated); per-chunk plain fallback |
 | 🔘 Buttons | Inline and rich in-text buttons; a tap becomes a new request |
 | 🛡️ Reliable delivery | Dedupe, 429-aware retry with backoff, corrupt replies parked in `failed/` |
 | 💾 No lost messages | Telegram offset is acknowledged only after the request file is on disk |
-| 🕘 History | Last 8 messages are passed to the worker |
+| 🕘 History | Recent messages from the same chat/thread (default 4) |
+| 💓 Heartbeat/keepalive | Heartbeat every 15s; the hook restarts a dead daemon or one with heartbeat older than 75s |
 
 ### Install
 
@@ -220,7 +239,7 @@ python3 daemon.py
 5. Wire the wake hook into your agent scheduler: run `hooks/queue-wake.sh` every 5 seconds with `BRIDGE_DIR` pointing at this folder, and use `hooks/hook-definition.example.json` as the worker prompt template. Adapt `wake()`/`silent()` to your runtime.
 6. Message your bot. The request appears in `queue/requests/`; write a reply JSON to `queue/replies/<id>.json` and watch it deliver.
 
-> 📨 **Proactive messages:** drop a JSON file with `chat_id` and `text` into `queue/outbound/` to send without a request.
+> 📨 **Proactive messages:** drop a JSON file with `chat_id` and `text` into `queue/outbound/`. Outbound supports both `file_path` and `attachments[]`, including together.
 
 ### Configuration
 
@@ -230,11 +249,16 @@ python3 daemon.py
 | `allowed_chat_ids` | `[]` | Allowed chat ids (optional) |
 | `bot_token` | — | Bot token, or the `TELEGRAM_BOT_TOKEN` env var |
 | `queue_dir` | `./queue` | Queue folder path |
-| `history_limit` | `8` | History messages passed to the worker |
-| `history_char_cap` | `1000` | Per-message history character cap |
+| `history_limit` | `4` | History messages passed to the worker |
+| `history_char_cap` | `600` | Per-message history character cap |
 | `max_download_mb` | `20` | Download size cap |
 | `max_upload_mb` | `50` | Upload size cap |
 | `thinking_text` | `thinking...` | Thinking indicator text |
+| `system_prompt` | — | Worker system prompt |
+| `bot_commands` | 10 commands | Full command menu list (registration overwrites the whole menu) |
+| `channel_post_chat_ids` | `[]` | Channel-post monitor channels (off) |
+| `attachment_root` | `.` | Allowed root for outbound attachment files |
+| `timezone` / `rich_rtl` | `UTC` / `false` | Fresh-command timezone / Rich direction |
 
 ### Commands
 
@@ -243,7 +267,11 @@ python3 daemon.py
 | `/start` | Start message |
 | `/help` | Command help |
 | `/status` | Bridge and queue status |
-| `/cancel` | Immediately stop all processing |
+| `/cancel` | Immediate stop (topic-scoped inside a topic) |
+| `/quota` | Quota via one worker request |
+| `/logs` | Bounded, redacted log tail |
+| `/rich` | Rich-format from the content itself (text after it, or reply) |
+| `/proxy` `/vpn` `/tor` | Fresh lists, no cache, daemon-side |
 
 ### Reply format
 
